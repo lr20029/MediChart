@@ -1,0 +1,438 @@
+### ==============================================
+### MediChart - variables
+### ==============================================
+@host = http://localhost:8085
+@context = /api/v1/medichart
+@base = {{host}}{{context}}
+@nowMs = {{$timestamp}}000
+@futureStart = 1795564800000
+@futureEnd = 1795568400000
+
+### ==============================================
+### Login - doctor (token + id stored globally)
+### ==============================================
+# @name loginDoctor
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{
+  "user": "doctor@medichart.com",
+  "pass": "123456"
+}
+
+> {%
+    client.global.set("doctorToken", response.body.token);
+    client.global.set("doctorId", response.body.user.id);
+%}
+
+### ==============================================
+### Login - patient (token + id stored globally)
+### ==============================================
+# @name loginPatient
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{
+  "user": "paciente@medichart.com",
+  "pass": "123456"
+}
+
+> {%
+    client.global.set("patientToken", response.body.token);
+    client.global.set("patientId", response.body.user.id);
+%}
+
+### ==============================================
+### Login - nurse
+### ==============================================
+# @name loginNurse
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{
+  "user": "enfermera@medichart.com",
+  "pass": "123456"
+}
+
+> {%
+    client.global.set("nurseToken", response.body.token);
+%}
+
+### ==============================================
+### Login - laboratory
+### ==============================================
+# @name loginLaboratorio
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{
+  "user": "laboratorio@medichart.com",
+  "pass": "123456"
+}
+
+> {%
+    client.global.set("laboratorioToken", response.body.token);
+%}
+
+### ==============================================
+### Login - bad credentials (expect 401)
+### ==============================================
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{
+  "user": "paciente@medichart.com",
+  "pass": "wrong"
+}
+
+### ==============================================
+### Register (returns 201 TokenDTO, already logged in)
+### ==============================================
+# @name register
+POST {{base}}/users/register
+Content-Type: application/json
+
+{
+  "fullName": "Ana Perez",
+  "email": "ana.nueva@medichart.com",
+  "password": "123456",
+  "phone": "77770000",
+  "role": "PACIENTE",
+  "sex": "F",
+  "birthDate": "1995-05-10",
+  "code": "PAC-010",
+  "specialty": null,
+  "institution": null,
+  "address": "San Salvador",
+  "services": null
+}
+
+> {%
+    client.global.set("newToken", response.body.token);
+%}
+
+### ==============================================
+### Register with an existing email (expect 409)
+### ==============================================
+POST {{base}}/users/register
+Content-Type: application/json
+
+{
+  "fullName": "Ana Perez",
+  "email": "ana@medichart.com",
+  "password": "123456",
+  "role": "PACIENTE"
+}
+
+### ==============================================
+### Current profile
+### ==============================================
+GET {{base}}/users/me
+Authorization: Bearer {{patientToken}}
+
+### ==============================================
+### Update current profile (address + services)
+### ==============================================
+PUT {{base}}/users/me
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "fullName": "Paciente Demo",
+  "email": "paciente@medichart.com",
+  "phone": "77779999",
+  "birthDate": "1995-05-10",
+  "address": "Colonia Escalon, San Salvador",
+  "services": "Control general"
+}
+
+### ==============================================
+### User search - doctors (blank query = all)
+### ==============================================
+GET {{base}}/doctors?query=
+Authorization: Bearer {{patientToken}}
+
+### ==============================================
+### User search - doctors by specialty/name/code/email
+### ==============================================
+GET {{base}}/doctors?query=lucia
+Authorization: Bearer {{patientToken}}
+
+### ==============================================
+### User search - patients
+### ==============================================
+GET {{base}}/patients?query=ana
+Authorization: Bearer {{doctorToken}}
+
+### ==============================================
+### User search - labs
+### ==============================================
+GET {{base}}/labs
+Authorization: Bearer {{doctorToken}}
+
+### ==============================================
+### Appointment list (all filters optional, oldest first)
+### ==============================================
+GET {{base}}/appointments?patientId={{patientId}}&staffId={{doctorId}}&from=0&to=4102444800000
+Authorization: Bearer {{patientToken}}
+
+### ==============================================
+### Doctor agenda (today range: use 0 to 2100 for a wide window)
+### ==============================================
+GET {{base}}/appointments/agenda?staffId={{doctorId}}&from=0&to=4102444800000
+Authorization: Bearer {{doctorToken}}
+
+### ==============================================
+### Next confirmed appointment for the patient
+### ==============================================
+GET {{base}}/appointments/next?patientId={{patientId}}&from=0
+Authorization: Bearer {{patientToken}}
+
+### ==============================================
+### Appointment counters
+### ==============================================
+GET {{base}}/appointments/counts?staffId={{doctorId}}&from=0&to=4102444800000&patientId={{patientId}}
+Authorization: Bearer {{doctorToken}}
+
+### ==============================================
+### Create appointment
+### ==============================================
+# @name createAppointment
+POST {{base}}/appointments
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "patientId": {{patientId}},
+  "staffId": {{doctorId}},
+  "scheduledAt": {{nowMs}},
+  "reason": "Consulta de prueba",
+  "place": "Consultorio 2",
+  "status": "PENDIENTE"
+}
+
+> {%
+    client.global.set("appointmentId", response.body.id);
+%}
+
+### ==============================================
+### Same slot again (expect 409: patient already has an appointment)
+### ==============================================
+POST {{base}}/appointments
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "patientId": {{patientId}},
+  "staffId": {{doctorId}},
+  "scheduledAt": {{nowMs}},
+  "reason": "Cita duplicada",
+  "place": "Consultorio 2",
+  "status": "PENDIENTE"
+}
+
+### ==============================================
+### Create appointment as lab (expect 403)
+### ==============================================
+POST {{base}}/appointments
+Authorization: Bearer {{laboratorioToken}}
+Content-Type: application/json
+
+{
+  "patientId": {{patientId}},
+  "staffId": {{doctorId}},
+  "scheduledAt": {{futureStart}},
+  "reason": "No permitido",
+  "place": "Laboratorio"
+}
+
+### ==============================================
+### Cancel appointment
+### ==============================================
+POST {{base}}/appointments/{{appointmentId}}/cancel
+Authorization: Bearer {{patientToken}}
+
+### ==============================================
+### Patient's medical history (patientId omitted -> own id)
+### ==============================================
+GET {{base}}/medical-records
+Authorization: Bearer {{patientToken}}
+
+### ==============================================
+### Doctor reads one patient's diagnoses
+### ==============================================
+GET {{base}}/medical-records?patientId={{patientId}}&type=DIAGNOSTICO
+Authorization: Bearer {{doctorToken}}
+
+### ==============================================
+### Doctor creates a record
+### ==============================================
+# @name createMedicalRecord
+POST {{base}}/medical-records
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "patientId": {{patientId}},
+  "type": "VISITA",
+  "title": "Control de prueba",
+  "description": "Paciente acude a control general.",
+  "bloodPressure": "120/80",
+  "temperature": "36.6",
+  "heartRate": "72",
+  "symptoms": "Sin sintomas",
+  "notes": "Seguimiento en un mes",
+  "diagnosis": null,
+  "prescription": null
+}
+
+> {%
+    client.global.set("medicalRecordId", response.body.id);
+%}
+
+### ==============================================
+### Nurse creates a VISITA (diagnosis/prescription forced to null)
+### ==============================================
+POST {{base}}/medical-records
+Authorization: Bearer {{nurseToken}}
+Content-Type: application/json
+
+{
+  "patientId": {{patientId}},
+  "type": "VISITA",
+  "title": "Toma de signos",
+  "bloodPressure": "118/76",
+  "temperature": "36.5",
+  "heartRate": "70",
+  "diagnosis": "Debe ignorarse",
+  "prescription": "Debe ignorarse"
+}
+
+### ==============================================
+### Patient creates a record (expect 403)
+### ==============================================
+POST {{base}}/medical-records
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "patientId": {{patientId}},
+  "type": "VISITA",
+  "title": "No permitido"
+}
+
+### ==============================================
+### Doctor deletes the record
+### ==============================================
+DELETE {{base}}/medical-records/{{medicalRecordId}}
+Authorization: Bearer {{doctorToken}}
+
+### ==============================================
+### Doctor availability (only DOCTOR)
+### ==============================================
+GET {{base}}/schedules?doctorId={{doctorId}}
+Authorization: Bearer {{doctorToken}}
+
+### ==============================================
+### Doctor creates an availability slot
+### ==============================================
+# @name createSchedule
+POST {{base}}/schedules
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "doctorId": {{doctorId}},
+  "startAt": {{futureStart}},
+  "endAt": {{futureEnd}}
+}
+
+> {%
+    client.global.set("scheduleId", response.body.id);
+%}
+
+### ==============================================
+### Invalid slot (expect 400: endAt must be greater than startAt)
+### ==============================================
+POST {{base}}/schedules
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "doctorId": {{doctorId}},
+  "startAt": {{futureEnd}},
+  "endAt": {{futureStart}}
+}
+
+### ==============================================
+### Doctor deletes the slot
+### ==============================================
+DELETE {{base}}/schedules/{{scheduleId}}
+Authorization: Bearer {{doctorToken}}
+
+### ==============================================
+### Lab stats (recent = doctor's authorized orders since `since`)
+### ==============================================
+GET {{base}}/lab-orders/stats?doctorId={{doctorId}}&since={{nowMs}}
+Authorization: Bearer {{doctorToken}}
+
+### ==============================================
+### Recent authorized lab orders (stores the first id)
+### ==============================================
+# @name recentLabOrders
+GET {{base}}/lab-orders/recent?limit=20
+Authorization: Bearer {{laboratorioToken}}
+
+> {%
+    if (response.body.length > 0) {
+      client.global.set("labOrderId", response.body[0].id);
+    }
+%}
+
+### ==============================================
+### Lab orders for a patient
+### ==============================================
+GET {{base}}/lab-orders/recent?limit=10&patientId={{patientId}}
+Authorization: Bearer {{patientToken}}
+
+### ==============================================
+### Patient authorizes an order for the lab
+### ==============================================
+PUT {{base}}/lab-orders/{{labOrderId}}/authorize
+Authorization: Bearer {{patientToken}}
+Content-Type: application/json
+
+{
+  "labName": "Laboratorio Central",
+  "authorized": true
+}
+
+### ==============================================
+### Lab tries to authorize (expect 403)
+### ==============================================
+PUT {{base}}/lab-orders/{{labOrderId}}/authorize
+Authorization: Bearer {{laboratorioToken}}
+Content-Type: application/json
+
+{
+  "labName": "Laboratorio Central",
+  "authorized": true
+}
+
+### ==============================================
+### Save lab result (LABORATORIO only, authorized orders only)
+### ==============================================
+PUT {{base}}/lab-orders/{{labOrderId}}/result
+Authorization: Bearer {{laboratorioToken}}
+Content-Type: application/json
+
+{
+  "status": "LISTO",
+  "note": "Resultado disponible"
+}
+
+### ==============================================
+### Logout (invalidates the token in memory)
+### ==============================================
+POST {{base}}/auth/logout
+Authorization: Bearer {{patientToken}}

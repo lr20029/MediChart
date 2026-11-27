@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MediChart</string>
+    <string name="action_back">Volver</string>
+    <string name="action_logout">Cerrar sesión</string>
+</resources>

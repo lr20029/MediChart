@@ -1,0 +1,151 @@
+package sv.edu.ues.medichart.ui.history;
+
+import android.os.Bundle;
+import android.view.View;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import androidx.annotation.Nullable;
+
+import com.google.android.material.button.MaterialButton;
+
+import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.remote.AppRepository;
+import sv.edu.ues.medichart.data.remote.dto.MedicalRecordCreateRequest;
+import sv.edu.ues.medichart.data.remote.dto.MedicalRecordDto;
+import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
+import sv.edu.ues.medichart.util.Router;
+import sv.edu.ues.medichart.util.UiUtils;
+import sv.edu.ues.medichart.util.Validators;
+
+/** Formulario de registro clínico. El personal de enfermería sólo registra visitas. */
+public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
+
+    private static final String[] TYPES = {
+            "VISITA", "DIAGNOSTICO", "RECETA", "VACUNA", "ANTECEDENTE"
+    };
+    private static final String[] LABELS = {
+            "Visita", "Diagnóstico", "Receta", "Vacuna", "Antecedente"
+    };
+
+    private long patientId;
+    private boolean allowAllTypes;
+    private Spinner typeSpinner;
+    private EditText titleInput;
+    private EditText descriptionInput;
+    private EditText pressureInput;
+    private EditText temperatureInput;
+    private EditText heartRateInput;
+    private EditText symptomsInput;
+    private EditText notesInput;
+    private EditText diagnosisInput;
+    private EditText prescriptionInput;
+    private MaterialButton saveButton;
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (!hasSession()) {
+            return;
+        }
+        setContentView(R.layout.activity_medical_record_form);
+        ((TextView) findViewById(R.id.toolbar_title)).setText("Nuevo registro médico");
+        findViewById(R.id.btn_back).setOnClickListener(v -> finish());
+
+        patientId = getIntent().getLongExtra(Router.EXTRA_PATIENT_ID, 0L);
+        String patientName = getIntent().getStringExtra(Router.EXTRA_PATIENT_NAME);
+        allowAllTypes = getIntent().getBooleanExtra(Router.EXTRA_ALLOW_ALL_TYPES, true);
+
+        ((TextView) findViewById(R.id.form_patient)).setText("Paciente: "
+                + (patientName == null || patientName.trim().isEmpty() ? "—" : patientName));
+
+        typeSpinner = findViewById(R.id.spinner_type);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, LABELS);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        typeSpinner.setAdapter(adapter);
+        if (!allowAllTypes) {
+            typeSpinner.setSelection(0);
+            typeSpinner.setEnabled(false);
+            findViewById(R.id.layout_diagnosis).setVisibility(View.GONE);
+            findViewById(R.id.layout_prescription).setVisibility(View.GONE);
+        }
+
+        titleInput = findViewById(R.id.input_title);
+        descriptionInput = findViewById(R.id.input_description);
+        pressureInput = findViewById(R.id.input_blood_pressure);
+        temperatureInput = findViewById(R.id.input_temperature);
+        heartRateInput = findViewById(R.id.input_heart_rate);
+        symptomsInput = findViewById(R.id.input_symptoms);
+        notesInput = findViewById(R.id.input_notes);
+        diagnosisInput = findViewById(R.id.input_diagnosis);
+        prescriptionInput = findViewById(R.id.input_prescription);
+        saveButton = findViewById(R.id.btn_save);
+        saveButton.setOnClickListener(v -> save());
+    }
+
+    private void save() {
+        if (patientId <= 0L) {
+            UiUtils.toast(this, "Falta seleccionar el paciente");
+            return;
+        }
+        String title = text(titleInput);
+        if (title.isEmpty()) {
+            UiUtils.toast(this, "Escribe un título para el registro");
+            return;
+        }
+        if (!Validators.isValidBloodPressure(text(pressureInput))) {
+            UiUtils.toast(this, "La presión arterial debe tener el formato 120/80");
+            return;
+        }
+        if (!Validators.isValidTemperature(text(temperatureInput))) {
+            UiUtils.toast(this, "La temperatura debe ser un número entre 30 y 45");
+            return;
+        }
+        if (!Validators.isValidHeartRate(text(heartRateInput))) {
+            UiUtils.toast(this, "La frecuencia cardíaca debe estar entre 30 y 220");
+            return;
+        }
+        String type = TYPES[typeSpinner.getSelectedItemPosition()];
+        if ("VISITA".equals(type)
+                && text(descriptionInput).isEmpty() && text(symptomsInput).isEmpty()) {
+            UiUtils.toast(this, "Escribe una descripción o los síntomas de la visita");
+            return;
+        }
+
+        MedicalRecordCreateRequest request = new MedicalRecordCreateRequest();
+        request.patientId = patientId;
+        request.type = type;
+        request.title = title;
+        request.description = text(descriptionInput);
+        request.bloodPressure = text(pressureInput);
+        request.temperature = text(temperatureInput);
+        request.heartRate = text(heartRateInput);
+        request.symptoms = text(symptomsInput);
+        request.notes = text(notesInput);
+        request.diagnosis = allowAllTypes ? text(diagnosisInput) : "";
+        request.prescription = allowAllTypes ? text(prescriptionInput) : "";
+
+        saveButton.setEnabled(false);
+        app.getRepository().createMedicalRecord(request,
+                new AppRepository.RepoCallback<MedicalRecordDto>() {
+                    @Override
+                    public void onSuccess(MedicalRecordDto data) {
+                        UiUtils.toast(MedicalRecordFormActivity.this, "Registro guardado");
+                        finish();
+                    }
+
+                    @Override
+                    public void onError(String message, int code) {
+                        saveButton.setEnabled(true);
+                        handleApiError(message, code);
+                    }
+                });
+    }
+
+    private String text(EditText input) {
+        return input.getText().toString().trim();
+    }
+}

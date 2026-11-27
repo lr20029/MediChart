@@ -1,0 +1,194 @@
+# MediChart Backend
+
+REST backend for the MediChart Android app. Spring Boot 4.1.1, Spring Security + JWT (jjwt 0.9.1),
+MariaDB, Java 17, Lombok. The Java package remains `edu.sv.ues.dam235.apirestdemo`.
+
+## Requirements
+
+- JDK 17 or newer
+- MariaDB 10.x running on `localhost:3306` (or set `DB_URL`)
+- Maven Wrapper included in the repo (`mvnw.cmd` / `./mvnw`)
+
+## Setup
+
+1. Create the database and the application user as a MariaDB admin:
+
+   ```sql
+   source db/script.sql
+   source db/local-user.sql
+   ```
+
+   `script.sql` creates `DBMediChart`; `local-user.sql` creates `dam235` / `D@m235U35._` and grants
+   privileges on `DBMediChart.*`. Hibernate (`spring.jpa.hibernate.ddl-auto=update`) creates the
+   five tables: `medichart_users`, `medichart_appointments`, `medichart_lab_orders`,
+   `medichart_medical_records` and `medichart_schedule_slots`.
+   Do **not** insert password hashes manually — the seeder uses `PasswordEncoder`.
+
+2. Build and run:
+
+   ```powershell
+   .\mvnw.cmd -q -DskipTests package
+   .\mvnw.cmd spring-boot:run
+   ```
+
+   The server listens on port **8085** with context path **/api/v1/medichart**.
+
+3. On first start, `DataSeeder` fills an empty database with 13 users, 10 appointments,
+   27 lab orders (all authorized), 10 medical records and 6 schedule slots. It does nothing when
+   `medichart_users` already has rows.
+
+## Base URL
+
+| Client | Base URL |
+| --- | --- |
+| Browser / localhost | `http://localhost:8085/api/v1/medichart` |
+| Android emulator | `http://10.0.2.2:8085/api/v1/medichart/` |
+
+## Environment variables (defaults in `application.properties`)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SERVER_PORT` | `8085` | HTTP port |
+| `SERVER_CONTEXT_PATH` | `/api/v1/medichart` | Context path |
+| `JWT_SECRET` | dev-only key over 32 chars | HS256 signing key; override in production |
+| `JWT_EXPIRE_MS` | `1800000` | Token lifetime in milliseconds (30 min) |
+| `DB_URL` | `jdbc:mariadb://localhost:3306/DBMediChart` | JDBC URL |
+| `DB_USER` | `dam235` | DB user |
+| `DB_PASSWORD` | `D@m235U35._` | DB password |
+
+## Authentication
+
+Send `Authorization: Bearer <token>` on every endpoint except `POST auth/login` and
+`POST users/register`. Tokens carry an `authorities` claim `ROLE_<ROLE>`; the filter restores it
+into the Spring Security context. Invalid, expired or logged-out tokens get **401**.
+Logout keeps an in-memory blacklist (restarting the server clears it).
+
+All four roles (`PACIENTE`, `DOCTOR`, `ENFERMERO`, `LABORATORIO`) can read appointments, users and
+lab orders. Path-level role gates live in `SecurityConfig`; ownership and action-specific rules
+live in the services, which read the authenticated principal via `CurrentUser`.
+
+## Endpoints
+
+All paths below are relative to the base URL.
+
+| Method | Path | Auth | Request | Success |
+| --- | --- | --- | --- | --- |
+| POST | `/auth/login` | no | `{"user":"...","pass":"..."}` | `200 TokenDTO`; `401` on bad credentials |
+| POST | `/auth/logout` | yes | `Authorization: Bearer <token>` | `200` / `500` |
+| POST | `/users/register` | no | `RegisterDTO` | `201 TokenDTO` (logs in immediately); `409` if email exists |
+| GET | `/users/me` | yes | — | `200 UserDTO` (now includes `address`, `services`) |
+| PUT | `/users/me` | yes | `ProfileUpdateDTO` | `200 UserDTO`; `409` if email belongs to another user |
+| GET | `/doctors?query=<text>` | any role | optional case-insensitive query | `200` array of `USER_SUMMARY` (role `DOCTOR`), blank query = all |
+| GET | `/patients?query=<text>` | any role | optional case-insensitive query | `200` array of `USER_SUMMARY` (role `PACIENTE`) |
+| GET | `/labs` | any role | — | `200` array of `USER_SUMMARY` (role `LABORATORIO`) |
+| GET | `/appointments` | any role | `?patientId=&staffId=&from=&to=` (epoch millis, all optional) | `200` array of `APPOINTMENT_DTO`, `scheduledAt` ASC |
+| GET | `/appointments/agenda` | yes | `?staffId=&from=&to=` (epoch millis) | `200` array of `{id,scheduledAt,patientName,reason,status}` |
+| GET | `/appointments/next` | yes | `?patientId=&from=` (epoch millis) | `200` `{id,scheduledAt,doctorName,specialty,place,status}` or `204` |
+| GET | `/appointments/counts` | yes | `?staffId=&from=&to=&patientId=` | `200` `{total,pending,patientTotal}`; missing params count as `0` |
+| POST | `/appointments` | any role except `LABORATORIO` | `AppointmentCreateDTO` | `201 APPOINTMENT_DTO`; `409` on double-booking; `403` for labs |
+| POST | `/appointments/{id}/cancel` | yes | — | `200` updated appointment JSON (`CANCELADA`); `404` if absent |
+| GET | `/medical-records?patientId=&type=` | `PACIENTE`, `DOCTOR`, `ENFERMERO` | both optional | `200` array of `MEDICAL_RECORD_DTO`, newest first |
+| POST | `/medical-records` | `DOCTOR`, `ENFERMERO` | `MEDICAL_RECORD_CREATE` | `201 MEDICAL_RECORD_DTO`; `403` for patients/labs; `400` for invalid type |
+| DELETE | `/medical-records/{id}` | `DOCTOR` | — | `204`; `403` otherwise; `404` if missing |
+| GET | `/schedules?doctorId=` | `DOCTOR` | optional | `200` array of `SCHEDULE_DTO`, `startAt` ASC |
+| POST | `/schedules` | `DOCTOR` | `{doctorId,startAt,endAt}` | `201 SCHEDULE_DTO`; `403` if not own id; `400` if `endAt <= startAt` |
+| DELETE | `/schedules/{id}` | `DOCTOR` | — | `204` if owner; `403` otherwise; `404` if missing |
+| GET | `/lab-orders/stats` | yes | `?doctorId=&since=` (epoch millis) | `200` `{pending,inProcess,recent}`, authorized orders only |
+| GET | `/lab-orders/recent` | yes | `?limit=&patientId=&doctorId=` | `200` array of `LabOrderDTO`, authorized orders only |
+| PUT | `/lab-orders/{id}/authorize` | `PACIENTE` (owner) or `DOCTOR` | `{"labName":"Laboratorio Central","authorized":true}` | `200 LabOrderDTO`; `403` for labs; `404` if missing |
+| PUT | `/lab-orders/{id}/result` | `LABORATORIO` only | `{"status":"LISTO","note":"..."}` | `200 LabOrderDTO`; `403` if not lab or order unauthorized; `404` if missing |
+
+### DTO shapes
+
+`TokenDTO` = `{"token":"...","expireIn":"1800000","msj":null,"user":{UserDTO}}`.
+
+`UserDTO` = `{id,fullName,email,phone,sex,birthDate,code,bloodType,specialty,institution,role,active,address,services}`.
+`role` is one of `PACIENTE`, `DOCTOR`, `ENFERMERO`, `LABORATORIO`. The password is never serialized.
+
+`RegisterDTO` = `{fullName,email,password,phone,role,sex,birthDate,code,specialty,institution,address,services}`.
+
+`ProfileUpdateDTO` = `{fullName,email,phone,birthDate,address,services}` (non-null fields are applied).
+
+`USER_SUMMARY` = `{id,fullName,email,phone,code,role,specialty,institution,address,services}`.
+Returned by `/doctors`, `/patients` and `/labs`; the search matches `fullName`, `email`, `code`
+and `specialty` case-insensitively.
+
+`APPOINTMENT_DTO` = `{id,patientId,staffId,scheduledAt,patientName,staffName,specialty,reason,place,status}`.
+
+`MEDICAL_RECORD_DTO` = `{id,patientId,patientName,createdById,createdByName,type,title,description,bloodPressure,temperature,heartRate,symptoms,notes,diagnosis,prescription,createdAt}`.
+
+`MEDICAL_RECORD_CREATE` = `{patientId,type,title,description,bloodPressure,temperature,heartRate,symptoms,notes,diagnosis,prescription}`.
+`createdAt` is assigned by the server. Valid `type` values: `VISITA`, `DIAGNOSTICO`, `RECETA`,
+`VACUNA`, `ANTECEDENTE`. `ENFERMERO` may only create `VISITA` entries and their `diagnosis` and
+`prescription` are always returned as `null`. Only `DOCTOR` can delete records.
+
+`SCHEDULE_DTO` = `{id,doctorId,doctorName,startAt,endAt,status}` (`status` is `DISPONIBLE`).
+
+`LabOrderDTO` = `{id,patientName,examName,status,note,orderedByName,labName,createdAt,authorized}`.
+
+Status vocabularies:
+
+- Appointments: `CONFIRMADA`, `PENDIENTE`, `FINALIZADA`, `COMPLETADA`, `CANCELADA`, `NO_ASISTIO`.
+  Only `CONFIRMADA` is returned by `appointments/next`. `CANCELADA` appointments do not block
+  double-booking checks.
+- Lab orders: `PENDIENTE`, `EN_PROCESO`, `LISTO`, `DISPONIBLE`.
+- Medical records: `VISITA`, `DIAGNOSTICO`, `RECETA`, `VACUNA`, `ANTECEDENTE`.
+
+`appointments/counts`: `total` and `pending` use `staffId` + `[from,to)`; `patientTotal` uses
+`patientId` + the same range.
+
+`lab-orders/stats`: `pending` and `inProcess` are global counts by status. `recent` counts orders
+created at/after `since`; **when `doctorId` is supplied, `recent` is narrowed to that doctor's
+orders** (`pending`/`inProcess` stay global). `since` defaults to the last 7 days when omitted.
+Unauthorized orders are excluded from all three counters.
+
+### Error responses
+
+Errors raised by services and role checks are JSON with a single `message` field, for example:
+
+```json
+{"message":"El paciente ya tiene una cita en ese horario"}
+```
+
+`409` double-booking messages are exactly `El paciente ya tiene una cita en ese horario` and
+`El personal ya tiene una cita en ese horario`. Other documented messages include
+`No tienes permiso para crear registros médicos` (403),
+`Orden no autorizada para este laboratorio` (403) and
+`El horario debe terminar después de iniciar` (400).
+
+## Demo accounts
+
+All seeded users share password **`123456`**.
+
+| Email | Role | Name |
+| --- | --- | --- |
+| `paciente@medichart.com` | PACIENTE | Paciente Demo |
+| `doctor@medichart.com` | DOCTOR | Dra. Lucia Morales (Medicina interna) |
+| `enfermera@medichart.com` | ENFERMERO | Enf. Carlos Ruiz |
+| `laboratorio@medichart.com` | LABORATORIO | Laboratorio Central |
+| `ana@medichart.com` | PACIENTE | Ana Perez |
+| `juan@medichart.com` | PACIENTE | Juan Lopez |
+| `maria@medichart.com` | PACIENTE | Maria Silva |
+| `pedro@medichart.com` | PACIENTE | Pedro Ramirez |
+| `sofia@medichart.com` | PACIENTE | Sofia Cruz |
+| `dr.martinez@medichart.com` | DOCTOR | Dr. Andres Martinez |
+| `dra.garcia@medichart.com` | DOCTOR | Dra. Elena Garcia |
+| `enf.rojas@medichart.com` | ENFERMERO | Enf. Lucia Rojas |
+| `lab.sur@medichart.com` | LABORATORIO | Laboratorio Sur |
+
+Seed highlights: the main doctor has 3 appointments today (2 pending), the nurse has 3 tasks
+today (2 pending), the lab has 14 `PENDIENTE` + 5 `EN_PROCESO` orders (9 created in the last 7
+days), 10 medical records covering all five types, and 6 availability slots for
+`doctor@medichart.com` (today/tomorrow).
+
+## Notes / caveats
+
+- Changing the e-mail via `PUT /users/me` does not rewrite an already issued JWT; the client
+  should log in again with the new e-mail.
+- The logout blacklist is in-memory only (per JVM).
+- The `authorized` column is new. Databases created before this version need a one-time
+  `UPDATE medichart_lab_orders SET authorized = 1;` so their old orders become visible to labs.
+  Fresh databases are seeded with `authorized=true`.
+- `ApirestdemoApplicationTests` is `@Disabled` because a full `@SpringBootTest` context needs a
+  reachable MariaDB at startup. Remove `@Disabled` (or point `DB_URL` at a test database) to run it.
+- `http/requests.http` contains ready-to-run examples for the IntelliJ HTTP client.

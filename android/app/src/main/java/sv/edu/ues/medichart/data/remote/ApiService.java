@@ -1,0 +1,121 @@
+package sv.edu.ues.medichart.data.remote;
+
+import java.util.List;
+
+import retrofit2.Call;
+import retrofit2.http.Body;
+import retrofit2.http.DELETE;
+import retrofit2.http.GET;
+import retrofit2.http.Header;
+import retrofit2.http.POST;
+import retrofit2.http.PUT;
+import retrofit2.http.Path;
+import retrofit2.http.Query;
+import sv.edu.ues.medichart.data.remote.dto.AgendaDto;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentStatsDto;
+import sv.edu.ues.medichart.data.remote.dto.AuthResponse;
+import sv.edu.ues.medichart.data.remote.dto.LabAuthorizeRequest;
+import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
+import sv.edu.ues.medichart.data.remote.dto.LabResultRequest;
+import sv.edu.ues.medichart.data.remote.dto.LabStatsDto;
+import sv.edu.ues.medichart.data.remote.dto.LoginRequest;
+import sv.edu.ues.medichart.data.remote.dto.MedicalRecordCreateRequest;
+import sv.edu.ues.medichart.data.remote.dto.MedicalRecordDto;
+import sv.edu.ues.medichart.data.remote.dto.NextAppointmentDto;
+import sv.edu.ues.medichart.data.remote.dto.ProfileUpdateRequest;
+import sv.edu.ues.medichart.data.remote.dto.RegisterRequest;
+import sv.edu.ues.medichart.data.remote.dto.ScheduleCreateRequest;
+import sv.edu.ues.medichart.data.remote.dto.ScheduleDto;
+import sv.edu.ues.medichart.data.remote.dto.UserDto;
+import sv.edu.ues.medichart.data.remote.dto.UserSummaryDto;
+
+/** Contrato HTTP del backend MediChart (rutas relativas a API_BASE_URL). */
+public interface ApiService {
+
+    @POST("auth/login")
+    Call<AuthResponse> login(@Body LoginRequest request);
+
+    @POST("auth/logout")
+    Call<Void> logout(@Header("Authorization") String authorization);
+
+    @POST("users/register")
+    Call<AuthResponse> register(@Body RegisterRequest request);
+
+    @GET("users/me")
+    Call<UserDto> me();
+
+    @PUT("users/me")
+    Call<UserDto> updateProfile(@Body ProfileUpdateRequest request);
+
+    @GET("appointments/agenda")
+    Call<List<AgendaDto>> agenda(@Query("staffId") long staffId,
+                                 @Query("from") long from,
+                                 @Query("to") long to);
+
+    @GET("appointments/next")
+    Call<NextAppointmentDto> nextAppointment(@Query("patientId") long patientId,
+                                             @Query("from") long from);
+
+    @GET("appointments/counts")
+    Call<AppointmentStatsDto> appointmentCounts(@Query("staffId") Long staffId,
+                                                @Query("from") long from,
+                                                @Query("to") long to,
+                                                @Query("patientId") Long patientId);
+
+    @GET("lab-orders/stats")
+    Call<LabStatsDto> labStats(@Query("doctorId") Long doctorId,
+                               @Query("since") long since);
+
+    @GET("lab-orders/recent")
+    Call<List<LabOrderDto>> recentOrders(@Query("limit") int limit,
+                                         @Query("patientId") Long patientId,
+                                         @Query("doctorId") Long doctorId);
+
+    @GET("doctors")
+    Call<List<UserSummaryDto>> doctors(@Query("query") String query);
+
+    @GET("patients")
+    Call<List<UserSummaryDto>> patients(@Query("query") String query);
+
+    @GET("labs")
+    Call<List<UserSummaryDto>> labs();
+
+    @GET("appointments")
+    Call<List<AppointmentDto>> appointments(@Query("patientId") Long patientId,
+                                            @Query("staffId") Long staffId,
+                                            @Query("from") long from,
+                                            @Query("to") long to);
+
+    @POST("appointments")
+    Call<AppointmentDto> createAppointment(@Body AppointmentCreateRequest request);
+
+    @POST("appointments/{id}/cancel")
+    Call<AppointmentDto> cancelAppointment(@Path("id") long id);
+
+    @GET("schedules")
+    Call<List<ScheduleDto>> schedules(@Query("doctorId") long doctorId);
+
+    @POST("schedules")
+    Call<ScheduleDto> createSchedule(@Body ScheduleCreateRequest request);
+
+    @DELETE("schedules/{id}")
+    Call<Void> deleteSchedule(@Path("id") long id);
+
+    @GET("medical-records")
+    Call<List<MedicalRecordDto>> medicalRecords(@Query("patientId") long patientId,
+                                                @Query("type") String type);
+
+    @POST("medical-records")
+    Call<MedicalRecordDto> createMedicalRecord(@Body MedicalRecordCreateRequest request);
+
+    @DELETE("medical-records/{id}")
+    Call<Void> deleteMedicalRecord(@Path("id") long id);
+
+    @PUT("lab-orders/{id}/authorize")
+    Call<LabOrderDto> authorizeLab(@Path("id") long id, @Body LabAuthorizeRequest request);
+
+    @PUT("lab-orders/{id}/result")
+    Call<LabOrderDto> saveResult(@Path("id") long id, @Body LabResultRequest request);
+}

@@ -1,0 +1,22 @@
+# Sistema operativo / editores
+.DS_Store
+Thumbs.db
+*.iml
+.idea/
+.vscode/
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/captures/
+android/.cxx/
+android/.externalNativeBuild/
+android/local.properties
+
+# Backend
+backend/target/
+backend/logs/
+backend/.mvn/wrapper/maven-wrapper.jar
+*.log
+*.pid

@@ -1,0 +1,222 @@
+# MediChart
+
+Proyecto académico DAM: aplicación **Android nativa en Java/XML** conectada a una **API REST Spring Boot + MariaDB** para historial médico, citas, agenda, horarios y laboratorio.
+
+Este repositorio contiene únicamente:
+
+```text
+MediChartRepo/
+├─ android/     # app Android (Java, XML, Retrofit, Gson, JWT)
+├─ backend/     # API Spring Boot 4.1.1 + MariaDB
+├─ .gitignore
+└─ README.md
+```
+
+El prototipo visual de React no está incluido.
+
+---
+
+## Requisitos generales
+
+| Herramienta | Versión recomendada |
+| --- | --- |
+| JDK | **21** (sirve para Android y para el backend) |
+| Android Studio | **Narwhal 2025.2 o posterior** |
+| Android SDK Platform | **API 36** (`compileSdk = 36`) |
+| Gradle | **9.4.1** (se descarga con el wrapper) |
+| Maven | **Wrapper incluido** (`mvnw.cmd` / `./mvnw`) |
+| MariaDB | 10.x / 11.x / 13.x en `localhost:3306` |
+
+En Windows, los AVD instalados son **x86_64** y necesitan aceleración por hardware:
+
+- Activa **Hyper-V** y **Plataforma de hipervisor de Windows (WHPX)**, o
+- Instala el **Android Emulator Hypervisor Driver (AEHD)**.
+
+Sin eso el emulador no llega a `adb devices`. También puedes usar un móvil físico con depuración USB.
+
+---
+
+## 1. Backend
+
+### 1.1 Preparar MariaDB
+
+Instala MariaDB y asegúrate de que escuche en `3306`. Luego, desde la carpeta `backend/`, ejecuta como administrador de MariaDB:
+
+```powershell
+& "C:\Program Files\MariaDB 13.0\bin\mariadb.exe" -u root -p -e "source db/script.sql; source db/local-user.sql"
+```
+
+Si el cliente `mariadb` está en el `PATH`:
+
+```powershell
+mariadb -u root -p -e "source db/script.sql; source db/local-user.sql"
+```
+
+Esto crea:
+
+- Base de datos `DBMediChart`
+- Usuario `dam235` con contraseña `D@m235U35._`
+- Permisos para `localhost` y `%`
+
+Las cinco tablas las crea/actualiza Hibernate con `spring.jpa.hibernate.ddl-auto=update`. **No insertes hashes de contraseña a mano**: el componente `DataSeeder` crea los datos demo al primer arranque solo si la tabla de usuarios está vacía.
+
+Si prefieres otro usuario o contraseña, puedes usar variables de entorno en lugar de editar `application.properties`:
+
+```powershell
+$env:DB_URL = "jdbc:mariadb://localhost:3306/DBMediChart"
+$env:DB_USER = "dam235"
+$env:DB_PASSWORD = "TuNuevaClave"
+```
+
+### 1.2 Compilar y ejecutar
+
+```powershell
+cd backend
+.\mvnw.cmd clean test package --no-transfer-progress
+java -jar target\medichartbackend-0.0.1-SNAPSHOT.jar
+```
+
+Deja esa terminal abierta: al cerrarla se detiene el servidor.
+
+Si quieres dejarlo corriendo en segundo plano:
+
+```powershell
+Start-Process -FilePath java -ArgumentList @("-jar","$PWD\target\medichartbackend-0.0.1-SNAPSHOT.jar") -WindowStyle Hidden
+```
+
+El backend queda en:
+
+```text
+http://localhost:8085/api/v1/medichart
+```
+
+### 1.3 Verificar
+
+```powershell
+Get-NetTCPConnection -LocalPort 3306,8085 -State Listen
+```
+
+Debe mostrar ambos puertos escuchando.
+
+Al primer arranque se siembran 13 usuarios, 10 citas, 27 órdenes de laboratorio, 10 registros médicos y 6 horarios. Si la base ya tenía usuarios, el seeder no hace nada.
+
+### 1.4 Cuentas demo
+
+Todas usan la contraseña `123456`:
+
+| Correo | Rol |
+| --- | --- |
+| `paciente@medichart.com` | Paciente |
+| `doctor@medichart.com` | Doctor |
+| `enfermera@medichart.com` | Enfermero |
+| `laboratorio@medichart.com` | Laboratorio |
+
+Estas cuentas **ya no aparecen como botones en la pantalla de login**; debes escribir el correo manualmente.
+
+### 1.5 Variables principales
+
+| Variable | Valor por defecto |
+| --- | --- |
+| `SERVER_PORT` | `8085` |
+| `SERVER_CONTEXT_PATH` | `/api/v1/medichart` |
+| `JWT_SECRET` | clave de desarrollo de 32+ caracteres |
+| `JWT_EXPIRE_MS` | `1800000` (30 minutos) |
+| `DB_URL` | `jdbc:mariadb://localhost:3306/DBMediChart` |
+| `DB_USER` | `dam235` |
+| `DB_PASSWORD` | `D@m235U35._` |
+
+---
+
+## 2. App Android
+
+### 2.1 Abrir en Android Studio
+
+1. `File > Open...`
+2. Selecciona la carpeta **`android/`**, no la raíz del repo y no la carpeta `app/`.
+3. Acepta el diálogo de confianza.
+4. Espera el **Gradle Sync**; la primera vez descarga Gradle 9.4.1.
+5. En `File > Project Structure > Gradle JDK`, elige **JBR 21** o un **JDK 21**.
+6. En SDK Manager instala **Android 16 (API 36)** y Build-Tools.
+
+`local.properties` no se sube al repo. Android Studio lo genera solo. Si hace falta, créalo dentro de `android/`:
+
+```properties
+sdk.dir=C\:\\Users\\TU_USUARIO\\AppData\\Local\\Android\\Sdk
+```
+
+### 2.2 Configurar la URL del backend
+
+La URL está en `android/gradle.properties`:
+
+```properties
+API_BASE_URL=http://10.0.2.2:8085/api/v1/medichart/
+```
+
+- `10.0.2.2` funciona **solo desde el emulador** para hablar con el backend en la PC.
+- En **móvil físico**, cambia `10.0.2.2` por la IP de la PC en la misma red:
+
+```properties
+API_BASE_URL=http://192.168.1.XX:8085/api/v1/medichart/
+```
+
+Después vuelve a sincronizar y compilar. Asegúrate de permitir el puerto `8085` en el firewall de Windows.
+
+También es posible usar el backend de otro compañero: pon su IP en vez de `localhost` / `10.0.2.2`.
+
+### 2.3 Compilar
+
+```powershell
+cd android
+.\gradlew.bat clean testDebugUnitTest lintDebug assembleDebug --console=plain
+```
+
+El APK queda en:
+
+```text
+android\app\build\outputs\apk\debug\app-debug.apk
+```
+
+### 2.4 Ejecutar
+
+1. Elige `Pixel_5` o tu dispositivo físico.
+2. Presiona el botón verde **Run** (`Shift+F10`).
+3. La app abre `LoginActivity`.
+
+---
+
+## 3. Problemas comunes
+
+| Síntoma | Solución |
+| --- | --- |
+| `Connection refused` al arrancar el backend | MariaDB no está arriba. Inicia MariaDB primero y luego el backend. |
+| `SDK location not found` | Crea `android/local.properties` con `sdk.dir=...`. |
+| Error de versión de Java en Gradle | Selecciona JDK/JBR 21 en `Gradle JDK`. |
+| El emulador no aparece en `adb devices` | Activa WHPX/Hyper-V o instala AEHD. |
+| La app no carga datos | Revisa `API_BASE_URL` y que el backend escuche en la IP correcta. |
+| No veo las cuentas demo en el login | Escríbelas manualmente; los botones de demo fueron eliminados. |
+| El backend arranca pero no hay datos | El seeder solo corre con la tabla de usuarios vacía; usa una BD nueva o reinicia con una limpia. |
+
+---
+
+## 4. Subir a GitHub
+
+Crea el repositorio en GitHub **vacío** — sin README, licencia ni `.gitignore` iniciales— y luego:
+
+```powershell
+cd C:\Users\balmo\Documents\MediChartRepo
+git init
+git add .
+git status --short
+git commit -m "Initial MediChart import"
+git branch -M main
+git remote add origin https://github.com/TU_USUARIO/TU_REPO.git
+git push -u origin main
+```
+
+Si el repo de GitHub ya tiene un README inicial, ejecuta antes del push:
+
+```powershell
+git pull --allow-unrelated-histories origin main
+```
+
+Los directorios `build/`, `target/`, `logs/`, `.gradle/`, `.idea/` y el archivo `local.properties` ya están excluidos por los `.gitignore`.

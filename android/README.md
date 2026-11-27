@@ -1,0 +1,260 @@
+# MediChart · Android (Java)
+
+Aplicación nativa de Android escrita en **Java** con **XML** y `findViewById`
+(sin Kotlin, Compose ni ViewBinding). Es un cliente real del backend MediChart:
+toda la información de usuarios, citas y laboratorio se obtiene por HTTP con
+**Retrofit + Gson**, y la autenticación usa **JWT (Bearer token)**.
+
+---
+
+## 1. Backend y configuración de la URL
+
+El servicio REST debe estar corriendo en:
+
+```
+C:\Users\balmo\Documents\MediChartBackend
+```
+
+Arranca el backend (por ejemplo, `.\gradlew.bat bootRun` o desde tu IDE) antes
+de usar la app. La ruta base se configura en
+`C:\Users\balmo\Documents\MediChartAndroid\gradle.properties`:
+
+```properties
+API_BASE_URL=http://10.0.2.2:8085/api/v1/medichart/
+```
+
+Gradle inyecta ese valor en `BuildConfig.API_BASE_URL`; no hay direcciones
+escritas a mano en el código Java.
+
+### Emulador vs dispositivo físico
+
+- **Emulador de Android Studio:** deja `10.0.2.2` tal cual. Es el alias que el
+  emulador usa para referirse al `localhost` de la máquina anfitriona.
+- **Dispositivo físico (mismo Wi-Fi):** cambia la IP por la IP de la PC en la
+  red local, por ejemplo:
+
+  ```properties
+  API_BASE_URL=http://192.168.0.14:8085/api/v1/medichart/
+  ```
+
+  La IP debe coincidir con la interfaz en la que el backend escucha (puede ser
+  necesario arrancar el servicio con `--server.address=0.0.0.0`).
+
+Tras cambiar `gradle.properties`, haz **Sync Now** en Android Studio o vuelve a
+compilar desde la terminal. El manifiesto habilita `INTERNET`,
+`usesCleartextTraffic` y una configuración de red que permite HTTP para
+`10.0.2.2`, `192.168.0.0/16` y `localhost`.
+
+---
+
+## 2. Cómo abrir y compilar
+
+1. Abre **Android Studio** y selecciona:
+
+   ```
+   C:\Users\balmo\Documents\MediChartAndroid
+   ```
+
+2. Espera la sincronización de Gradle. El proyecto usa:
+   - Android Gradle Plugin **9.1.1**, Gradle **9.4.1**
+   - **JDK 21** (fijado en `gradle.properties`)
+   - Java 21, `compileSdk 36`, `targetSdk 34`, `minSdk 26`
+   - Retrofit **2.11.0**, OkHttp **4.12.0**, converter Gson
+
+3. Ejecuta en un emulador o dispositivo físico con el botón ▶.
+
+Desde la terminal:
+
+```powershell
+cd C:\Users\balmo\Documents\MediChartAndroid
+.\gradlew.bat clean testDebugUnitTest lintDebug assembleDebug --console=plain
+```
+
+El APK queda en:
+
+```
+app\build\outputs\apk\debug\app-debug.apk
+```
+
+### Pruebas sin emulador
+
+Las pruebas JVM (`testDebugUnitTest`) usan Robolectric para inflar los layouts,
+verificar formatos de fecha y comprobar el mapeo JSON de los DTO; no necesitan
+dispositivo ni red. El reporte está en
+`app\build\reports\tests\testDebugUnitTest\index.html`.
+
+> No hay que cambiar `JAVA_HOME`: `org.gradle.java.home` en `gradle.properties`
+> apunta a `C:\Program Files\Java\jdk-21.0.10`.
+
+---
+
+## 3. Flujo de autenticación (JWT)
+
+1. `POST auth/login` con `{"user":"correo","pass":"contraseña"}` devuelve
+   `{"token":"...", "expireIn":"1800000", "user":{...}}`.
+2. La app guarda el JWT y el `id` del usuario en `SharedPreferences`
+   (`SessionManager`). **Nunca guarda contraseñas**.
+3. Un interceptor de OkHttp añade `Authorization: Bearer <token>` a todas las
+   peticiones, excepto `auth/login` y `users/register`.
+4. Si una respuesta es `401`, la sesión se cierra y la app vuelve a
+   `LoginActivity`.
+5. El registro (`POST users/register`) devuelve el mismo objeto de autenticación
+   y entra directamente con el rol indicado por los chips.
+6. `POST auth/logout` invalida la sesión en el backend; la app borra los datos
+   locales tanto si responde como si falla.
+7. Al reabrir la app se valida la sesión con `GET users/me`; si falla, se
+   permanece en la pantalla de inicio de sesión.
+
+### Cuentas de demostración
+
+Todas usan la contraseña **`123456`**.
+
+| Rol | Correo |
+|---|---|
+| Paciente | `paciente@medichart.com` |
+| Doctor | `doctor@medichart.com` |
+| Enfermero | `enfermera@medichart.com` |
+| Laboratorio | `laboratorio@medichart.com` |
+
+También puedes crear una cuenta nueva desde **Crear cuenta** y elegir el tipo
+de cuenta (paciente, doctor, enfermero o laboratorio). Si eliges **Doctor** o
+**Enfermero**, el botón dice **Siguiente** y se abre una segunda pantalla
+**Datos adicionales** donde se pide el número de identificación profesional
+(JVPM para doctores, JVPE para enfermeros), la dirección y, solo para doctores,
+la especialidad. Esos valores se envían al backend como `code`, `address` y
+`specialty`. Pacientes y laboratorios se registran en un solo paso.
+
+Las validaciones se aplican tanto en la app (`Validators`) como en el backend
+(Bean Validation y reglas de servicio): correo válido, teléfono de 7 a 15
+dígitos —permite `+`, espacios, paréntesis y guiones— e identificación
+profesional alfanumérica de al menos 4 caracteres, que además debe ser única
+(HTTP 409 si ya está usada). La fecha de nacimiento usa `yyyy-MM-dd`, debe ser
+real, no anterior a 1900 y no futura.
+
+Las citas y los horarios solo aceptan fechas y horas futuras; además, los
+horarios de un mismo doctor no pueden solaparse (HTTP 409). Los signos vitales
+son opcionales, pero si se escriben se validan: presión arterial con formato
+`120/80` (sistólica 70–250, diastólica 40–150), temperatura entre 30 y 45 y
+frecuencia cardíaca entre 30 y 220. Un registro de tipo `VISITA` debe incluir
+descripción o síntomas. En laboratorio, la nota o resultado está limitada a 500
+caracteres y es obligatoria al marcar el estado `DISPONIBLE`.
+
+El backend responde HTTP 400 o 409 con `{"message":"..."}` y la app muestra ese
+texto en el campo correspondiente o en un aviso.
+
+---
+
+## 4. Pantallas y módulos implementados
+
+**No quedan placeholders en los flujos normales.** Todas las entradas de menú y
+accesos rápidos abren módulos reales conectados al backend. La clase
+`PlaceholderActivity` se conserva únicamente por compatibilidad, pero ya no es
+alcanzable desde la navegación.
+
+### Paneles
+
+- **Paciente:** próxima cita (`appointments/next`), citas de hoy
+  (`appointments/counts`) y resultados recientes (`lab-orders/recent`).
+- **Doctor:** pacientes y pendientes (`appointments/counts`), exámenes
+  (`lab-orders/stats`) y agenda del día (`appointments/agenda`).
+- **Enfermero:** tareas y pendientes (`appointments/counts`) y agenda
+  (`appointments/agenda`).
+- **Laboratorio:** contadores (`lab-orders/stats`) y órdenes recientes
+  (`lab-orders/recent`).
+
+### Módulos nuevos
+
+- **Agenda (`AgendaActivity`):** pestañas «Próximas» e «Historial», alta de
+  citas, cancelación (`appointments` / `appointments/{id}/cancel`) y, para el
+  doctor, acceso a «Mis horarios». Usa `GET appointments?patientId|staffId&from&to`.
+- **Agendar cita (`AgendarCitaActivity`):** búsqueda de doctores (paciente) o
+  pacientes (doctor/enfermero) con `GET doctors?query=` y `GET patients?query=`;
+  el enfermero además elige doctor. Muestra los huecos de
+  `GET schedules?doctorId=`, rellena fecha/hora al elegir uno y envía
+  `POST appointments` con estado `PENDIENTE`. Rechaza fechas pasadas antes de
+  enviar; los conflictos 409 del backend se muestran tal cual.
+- **Mis horarios (`ScheduleActivity`, doctor):** `GET schedules`,
+  `POST schedules` y `DELETE schedules/{id}`. No permite rangos pasados ni
+  horarios que se crucen con otros del mismo doctor.
+- **Historial médico (`HistorialMedicoActivity`):** el paciente ve sus propios
+  registros; doctor y enfermero buscan pacientes y abren su historial. Usa
+  `GET patients?query=` y `GET medical-records?patientId=&type=`. El doctor puede
+  borrar registros (`DELETE medical-records/{id}`).
+- **Nuevo registro (`MedicalRecordFormActivity`):** `POST medical-records` con
+  los cinco tipos (`VISITA`, `DIAGNOSTICO`, `RECETA`, `VACUNA`, `ANTECEDENTE`).
+  El formulario de enfermería fuerza `VISITA` y oculta diagnóstico y receta;
+  el backend también aplica este permiso. Valida los signos vitales opcionales y
+  exige descripción o síntomas cuando el tipo es `VISITA`.
+- **Órdenes de laboratorio (`LabOrdersActivity`):** `GET lab-orders/recent` con
+  filtros Todos / Pendientes / En proceso / Listos / Disponibles y el indicador
+  `authorized`.
+- **Detalle de orden (`LabOrderDetailActivity`):** el laboratorio actualiza
+  estado y nota con `PUT lab-orders/{id}/result`; paciente y doctor pueden elegir
+  laboratorio. La nota está limitada a 500 caracteres y es obligatoria para
+  dejar el resultado `DISPONIBLE`.
+- **Elegir laboratorio (`SelectLabActivity`):** `GET labs` y
+  `PUT lab-orders/{id}/authorize` con `{labName, authorized}` (también permite
+  quitar la autorización).
+- **Perfil (`ProfileActivity`):** `GET/PUT users/me` con dirección y servicios;
+  los roles clínicos muestran además su identificación profesional (`code`).
+  La fecha de nacimiento se valida antes de guardar. El cierre de sesión borra
+  la sesión local e invalida el JWT en el backend.
+
+### Permisos por rol
+
+| Módulo | Paciente | Doctor | Enfermero | Laboratorio |
+|---|---|---|---|---|
+| Agenda y agendar citas | Sí (propias) | Sí (propias) | Sí (propias) | No (redirige a órdenes) |
+| Publicar horarios | No | Sí | No | No |
+| Ver historial | Sólo el propio | Busca pacientes | Busca pacientes | No |
+| Crear registros | No | Todos los tipos | Sólo `VISITA` | No |
+| Eliminar registros | No | Sí | No | No |
+| Ver órdenes | Sólo propias | Sólo propias | No | Todas |
+| Cargar resultados | No | No | No | Sí |
+| Autorizar laboratorio | Sí | Sí | No | No |
+
+---
+
+## 5. Estructura del código
+
+```
+app/src/main/java/sv/edu/ues/medichart/
+├── MediChartApp.java              Application: repositorio, sesión y executor
+├── data/remote/
+│   ├── ApiService.java            Endpoints Retrofit
+│   ├── ApiClient.java             Singleton Retrofit + Gson + OkHttp + JWT
+│   ├── AppRepository.java         Callbacks asíncronos para las Activities
+│   └── dto/                       POJOs que mapean el JSON del backend
+├── ui/
+│   ├── auth/                      LoginActivity, RegisterActivity
+│   ├── patient/                   PatientDashboardActivity
+│   ├── doctor/                    DoctorDashboardActivity, ScheduleActivity
+│   ├── nurse/                     NurseDashboardActivity
+│   ├── appointments/              AgendaActivity, AgendarCitaActivity
+│   ├── history/                   HistorialMedicoActivity, MedicalRecordFormActivity
+│   ├── lab/                       LabDashboardActivity, LabOrdersActivity,
+│   │                              LabOrderDetailActivity, SelectLabActivity
+│   ├── profile/                   ProfileActivity
+│   └── common/                    BaseAuthenticatedActivity, PlaceholderActivity
+└── util/
+    ├── Formats.java               Fechas y horas en español (epoch millis)
+    ├── Role.java / Router.java    Roles y navegación
+    ├── SessionManager.java        id de usuario + JWT
+    ├── Statuses.java              Estados → etiquetas y colores
+    └── UiUtils.java               Utilidades de interfaz
+```
+
+---
+
+## 6. Diseño y notas
+
+- Material 3 (`Theme.Material3.Light.NoActionBar`) con la paleta del prototipo:
+  azul `#39608F`, fondos `#F8F9FF`, contenedores `#E7E8EE`.
+- Layouts XML con `findViewById`; iconos vectoriales propios y navegación
+  inferior por rol.
+- Toda la interfaz está en español.
+- No hay modo offline: si el backend no responde, se muestra un mensaje y la
+  pantalla conserva su estado. No hay pagos, telemedicina ni integraciones
+  externas.
+- Para depurar las peticiones, OkHttp registra cuerpo y cabeceras con
+  `HttpLoggingInterceptor` en nivel `BODY` (incluye el JWT; no usar en producción).

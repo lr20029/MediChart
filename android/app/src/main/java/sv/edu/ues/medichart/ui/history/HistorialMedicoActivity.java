@@ -1,0 +1,291 @@
+package sv.edu.ues.medichart.ui.history;
+
+import android.os.Bundle;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.Nullable;
+
+import java.util.Collections;
+import java.util.List;
+
+import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.remote.AppRepository;
+import sv.edu.ues.medichart.data.remote.dto.MedicalRecordDto;
+import sv.edu.ues.medichart.data.remote.dto.UserDto;
+import sv.edu.ues.medichart.data.remote.dto.UserSummaryDto;
+import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
+import sv.edu.ues.medichart.util.Formats;
+import sv.edu.ues.medichart.util.Role;
+import sv.edu.ues.medichart.util.Router;
+import sv.edu.ues.medichart.util.UiUtils;
+
+/** Historial clínico: los pacientes consultan el propio y el personal busca por paciente. */
+public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
+
+    private Role role;
+    private boolean allowAllTypes;
+    private boolean openFormDirectly;
+    private long targetPatientId;
+    private String targetPatientName = "";
+    private LinearLayout searchResults;
+    private LinearLayout recordContainer;
+    private TextView selectionLabel;
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        if (!hasSession()) {
+            return;
+        }
+        setContentView(R.layout.activity_historial_medico);
+        ((TextView) findViewById(R.id.toolbar_title)).setText("Historial médico");
+        findViewById(R.id.btn_back).setOnClickListener(v -> finish());
+
+        allowAllTypes = getIntent().getBooleanExtra(Router.EXTRA_ALLOW_ALL_TYPES, true);
+        openFormDirectly = getIntent().getBooleanExtra(Router.EXTRA_OPEN_FORM_DIRECTLY, false);
+        searchResults = findViewById(R.id.search_results);
+        recordContainer = findViewById(R.id.record_container);
+        selectionLabel = findViewById(R.id.selection_label);
+
+        loadUser(this::bindUser);
+    }
+
+    private void bindUser(UserDto current) {
+        role = Role.from(current.role);
+        if (role == Role.LABORATORIO) {
+            UiUtils.toast(this, "El historial médico no está disponible para laboratorio");
+            finish();
+            return;
+        }
+
+        int requestedNav = getIntent().getIntExtra(Router.EXTRA_NAV_ID, Router.NAV_NONE);
+        int defaultNav = role == Role.DOCTOR ? R.id.nav_patients : R.id.nav_history;
+        setupBottomNav(requestedNav != Router.NAV_NONE ? requestedNav : defaultNav);
+
+        if (role == Role.PACIENTE) {
+            targetPatientId = current.id;
+            targetPatientName = value(current.fullName);
+            findViewById(R.id.search_card).setVisibility(View.GONE);
+            findViewById(R.id.btn_new_record).setVisibility(View.GONE);
+            loadRecords();
+            return;
+        }
+
+        EditText searchInput = findViewById(R.id.input_search);
+        findViewById(R.id.btn_search).setOnClickListener(v ->
+                searchPatients(searchInput.getText().toString().trim()));
+        findViewById(R.id.btn_new_record).setOnClickListener(v -> openForm());
+    }
+
+    private void searchPatients(String query) {
+        app.getRepository().patients(query, new AppRepository.RepoCallback<List<UserSummaryDto>>() {
+            @Override
+            public void onSuccess(List<UserSummaryDto> data) {
+                renderPatients(data != null ? data : Collections.emptyList());
+            }
+
+            @Override
+            public void onError(String message, int code) {
+                handleApiError(message, code);
+            }
+        });
+    }
+
+    private void renderPatients(List<UserSummaryDto> patients) {
+        searchResults.removeAllViews();
+        if (patients.isEmpty()) {
+            addEmpty(searchResults, "No se encontraron pacientes.");
+            return;
+        }
+        for (UserSummaryDto patient : patients) {
+            View row = getLayoutInflater().inflate(R.layout.item_user_summary, searchResults, false);
+            styleAsCard(row);
+            ((TextView) row.findViewById(R.id.user_name)).setText(value(patient.fullName));
+            ((TextView) row.findViewById(R.id.user_detail)).setText(userDetail(patient));
+            row.setOnClickListener(v -> selectPatient(patient.id, value(patient.fullName)));
+            searchResults.addView(row);
+        }
+    }
+
+    private void selectPatient(long id, String name) {
+        targetPatientId = id;
+        targetPatientName = name;
+        selectionLabel.setText("Paciente seleccionado: " + name);
+        selectionLabel.setVisibility(View.VISIBLE);
+        searchResults.removeAllViews();
+        if (openFormDirectly) {
+            openForm();
+        } else {
+            loadRecords();
+        }
+    }
+
+    private void openForm() {
+        if (targetPatientId <= 0L) {
+            UiUtils.toast(this, "Selecciona un paciente primero");
+            return;
+        }
+        Router.openMedicalRecordForm(this, targetPatientId, targetPatientName, allowAllTypes);
+    }
+
+    private void loadRecords() {
+        if (targetPatientId <= 0L) {
+            recordContainer.removeAllViews();
+            addEmpty(recordContainer, "Selecciona un paciente para ver su historial.");
+            return;
+        }
+        ((TextView) findViewById(R.id.records_title)).setText("Registros de " + targetPatientName);
+        app.getRepository().medicalRecords(targetPatientId, null,
+                new AppRepository.RepoCallback<List<MedicalRecordDto>>() {
+                    @Override
+                    public void onSuccess(List<MedicalRecordDto> data) {
+                        renderRecords(data != null ? data : Collections.emptyList());
+                    }
+
+                    @Override
+                    public void onError(String message, int code) {
+                        handleApiError(message, code);
+                    }
+                });
+    }
+
+    private void renderRecords(List<MedicalRecordDto> records) {
+        recordContainer.removeAllViews();
+        if (records.isEmpty()) {
+            addEmpty(recordContainer, "Este paciente aún no tiene registros médicos.");
+            return;
+        }
+        for (MedicalRecordDto record : records) {
+            View row = getLayoutInflater().inflate(R.layout.item_medical_record, recordContainer, false);
+            styleAsCard(row);
+            ((TextView) row.findViewById(R.id.record_type)).setText(typeLabel(record.type));
+            ((TextView) row.findViewById(R.id.record_title)).setText(value(record.title));
+            ((TextView) row.findViewById(R.id.record_date)).setText(
+                    record.createdAt > 0L ? Formats.shortDate(record.createdAt) : "—");
+            ((TextView) row.findViewById(R.id.record_author)).setText(
+                    "Registrado por: " + value(record.createdByName));
+            ((TextView) row.findViewById(R.id.record_description)).setText(
+                    isEmpty(record.description) ? "Sin descripción" : record.description);
+            ((TextView) row.findViewById(R.id.record_vitals)).setText(vitalsLine(record));
+            ((TextView) row.findViewById(R.id.record_extra)).setText(extraLine(record));
+
+            View delete = row.findViewById(R.id.record_delete);
+            if (role == Role.DOCTOR) {
+                delete.setVisibility(View.VISIBLE);
+                delete.setOnClickListener(v -> deleteRecord(record.id));
+            }
+            recordContainer.addView(row);
+        }
+    }
+
+    private void deleteRecord(final long recordId) {
+        app.getRepository().deleteMedicalRecord(recordId, new AppRepository.RepoCallback<Void>() {
+            @Override
+            public void onSuccess(Void data) {
+                UiUtils.toast(HistorialMedicoActivity.this, "Registro eliminado");
+                loadRecords();
+            }
+
+            @Override
+            public void onError(String message, int code) {
+                handleApiError(message, code);
+            }
+        });
+    }
+
+    private String userDetail(UserSummaryDto userSummary) {
+        StringBuilder detail = new StringBuilder();
+        if (!isEmpty(userSummary.specialty)) {
+            detail.append(userSummary.specialty);
+        }
+        if (!isEmpty(userSummary.institution)) {
+            if (detail.length() > 0) {
+                detail.append(" · ");
+            }
+            detail.append(userSummary.institution);
+        }
+        if (detail.length() == 0 && !isEmpty(userSummary.email)) {
+            detail.append(userSummary.email);
+        }
+        if (detail.length() == 0 && !isEmpty(userSummary.code)) {
+            detail.append("Código: ").append(userSummary.code);
+        }
+        return detail.length() > 0 ? detail.toString() : "Paciente";
+    }
+
+    private String vitalsLine(MedicalRecordDto record) {
+        StringBuilder line = new StringBuilder("Constantes: ");
+        boolean any = false;
+        any = appendVital(line, "Presión", record.bloodPressure, any);
+        any = appendVital(line, "Temperatura", record.temperature, any);
+        any = appendVital(line, "Pulso", record.heartRate, any);
+        return any ? line.toString() : "Sin constantes vitales registradas";
+    }
+
+    private boolean appendVital(StringBuilder line, String label, String value, boolean any) {
+        if (isEmpty(value)) {
+            return any;
+        }
+        if (any) {
+            line.append(" · ");
+        }
+        line.append(label).append(": ").append(value);
+        return true;
+    }
+
+    private String extraLine(MedicalRecordDto record) {
+        StringBuilder line = new StringBuilder();
+        appendField(line, "Síntomas", record.symptoms);
+        appendField(line, "Notas", record.notes);
+        appendField(line, "Diagnóstico", record.diagnosis);
+        appendField(line, "Receta", record.prescription);
+        return line.length() > 0 ? line.toString() : "Sin información adicional";
+    }
+
+    private void appendField(StringBuilder line, String label, String value) {
+        if (!isEmpty(value)) {
+            if (line.length() > 0) {
+                line.append('\n');
+            }
+            line.append(label).append(": ").append(value);
+        }
+    }
+
+    private String typeLabel(String type) {
+        if (type == null) {
+            return "Registro";
+        }
+        switch (type.toUpperCase(java.util.Locale.ROOT)) {
+            case "DIAGNOSTICO":
+                return "Diagnóstico";
+            case "RECETA":
+                return "Receta";
+            case "VACUNA":
+                return "Vacuna";
+            case "ANTECEDENTE":
+                return "Antecedente";
+            default:
+                return "Visita";
+        }
+    }
+
+    private void addEmpty(LinearLayout container, String message) {
+        TextView empty = new TextView(this);
+        empty.setText(message);
+        empty.setTextColor(getColor(R.color.on_surface_variant));
+        empty.setTextSize(13f);
+        empty.setPadding(0, UiUtils.dp(this, 12), 0, UiUtils.dp(this, 12));
+        container.addView(empty);
+    }
+
+    private String value(String text) {
+        return text == null ? "" : text;
+    }
+
+    private boolean isEmpty(String text) {
+        return text == null || text.trim().isEmpty();
+    }
+}
