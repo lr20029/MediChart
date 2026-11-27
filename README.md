@@ -125,6 +125,55 @@ Estas cuentas **ya no aparecen como botones en la pantalla de login**; debes esc
 | `DB_USER` | `dam235` |
 | `DB_PASSWORD` | `D@m235U35._` |
 
+### 1.6 Endpoints
+
+Todas las rutas se prefijan con `/api/v1/medichart`. Salvo `POST /auth/login` y
+`POST /users/register`, requieren el header `Authorization: Bearer <token>`.
+Los timestamps (`scheduledAt`, `startAt`, `endAt`, `from`, `to`, `since`) son
+milisegundos epoch (`long`).
+
+| Método | Ruta | Parámetros / cuerpo | Descripción | Acceso |
+| --- | --- | --- | --- | --- |
+| `POST` | `/auth/login` | `{ "user": "...", "pass": "..." }` | Devuelve `token`, `expireIn` y `user` | Público; 401 si falla |
+| `POST` | `/auth/logout` | Header `Authorization` | Invalida el JWT | Autenticado |
+| `POST` | `/users/register` | `RegisterDTO` | Crea cuenta y devuelve token | Público; 201 / 409 |
+| `GET` | `/users/me` | — | Perfil del usuario actual | Autenticado |
+| `PUT` | `/users/me` | `ProfileUpdateDTO` | Actualiza perfil | Autenticado; 400 / 409 |
+| `GET` | `/doctors` | `query` opcional | Busca doctores | Autenticado |
+| `GET` | `/patients` | `query` opcional | Busca pacientes | Autenticado |
+| `GET` | `/labs` | — | Lista laboratorios | Autenticado |
+| `GET` | `/appointments` | `patientId`, `staffId`, `from`, `to` | Lista citas filtradas | Autenticado |
+| `GET` | `/appointments/agenda` | `staffId`, `from`, `to` | Agenda por personal | Autenticado |
+| `GET` | `/appointments/next` | `patientId`, `from` | Próxima cita; 204 si no hay | Autenticado |
+| `GET` | `/appointments/counts` | `staffId`, `from`, `to`, `patientId` | Contadores de citas | Autenticado |
+| `POST` | `/appointments` | `AppointmentCreateDTO` | Crea cita; 201 | Autenticado; 400 / 409 |
+| `POST` | `/appointments/{id}/cancel` | — | Cancela cita | Autenticado |
+| `GET` | `/schedules` | `doctorId` opcional | Lista horarios | Solo `DOCTOR` |
+| `POST` | `/schedules` | `ScheduleCreateDTO` | Crea horario; 201 | Solo `DOCTOR`; 400 / 409 |
+| `DELETE` | `/schedules/{id}` | — | Elimina horario; 204 | Solo `DOCTOR` |
+| `GET` | `/medical-records` | `patientId`, `type` | Lista registros | `PACIENTE`, `DOCTOR`, `ENFERMERO` |
+| `POST` | `/medical-records` | `MedicalRecordCreateDTO` | Crea registro; 201 | `DOCTOR` o `ENFERMERO` (solo `VISITA`) |
+| `DELETE` | `/medical-records/{id}` | — | Elimina registro; 204 | Solo `DOCTOR` |
+| `GET` | `/lab-orders/stats` | `doctorId`, `since` | Contadores de órdenes | Autenticado |
+| `GET` | `/lab-orders/recent` | `limit`, `patientId`, `doctorId` | Órdenes recientes | Autenticado |
+| `PUT` | `/lab-orders/{id}/authorize` | `{ "labName": "...", "authorized": true }` | Asigna/quita laboratorio | Autenticado; regla de dueño/tipo |
+| `PUT` | `/lab-orders/{id}/result` | `LabResultDTO` | Guarda nota/estado del resultado | Solo `LABORATORIO` en el servicio |
+
+Cuerpos principales:
+
+- `LoginDTO`: `{ user, pass }`
+- `RegisterDTO`: `{ fullName, email, password, phone, role, sex, birthDate, code, specialty, institution, address, services }`
+- `ProfileUpdateDTO`: `{ fullName, email, phone, birthDate, address, services }`
+- `AppointmentCreateDTO`: `{ patientId, staffId, scheduledAt, reason, place, status }`
+- `ScheduleCreateDTO`: `{ doctorId, startAt, endAt }`
+- `MedicalRecordCreateDTO`: `{ patientId, type, title, description, bloodPressure, temperature, heartRate, symptoms, notes, diagnosis, prescription }`
+- `AuthorizeLabOrderDTO`: `{ labName, authorized }`
+- `LabResultDTO`: `{ status, note }`
+
+Valores habituales: tipos de registro `VISITA`, `DIAGNOSTICO`, `RECETA`, `VACUNA`, `ANTECEDENTE`; estados de laboratorio `EN_PROCESO`, `LISTO`, `DISPONIBLE`. Las respuestas de error usan JSON con `{"message":"..."}` y HTTP 400/403/409 según el caso.
+
+También hay ejemplos listos para usar en `backend/http/requests.http` y `backend/postman/apirestdemo.postman_collection.json`.
+
 ---
 
 ## 2. App Android
