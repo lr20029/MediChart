@@ -1,0 +1,42 @@
+package sv.edu.ues.medichart.data.local.entity;
+
+import androidx.room.Entity;
+import androidx.room.Index;
+import androidx.room.PrimaryKey;
+
+/** Operación pendiente de enviar al backend. */
+@Entity(tableName = "sync_operations", indices = {
+        @Index(value = {"status", "createdAt"}),
+        @Index(value = {"clientOpId"}, unique = true)
+})
+public class SyncOperation {
+
+    public static final String ENTITY_APPOINTMENT = "APPOINTMENT";
+    public static final String ENTITY_MEDICAL_RECORD = "MEDICAL_RECORD";
+    public static final String ACTION_CREATE = "CREATE";
+
+    public static final String STATUS_PENDING = "PENDING";
+    public static final String STATUS_IN_FLIGHT = "IN_FLIGHT";
+    public static final String STATUS_SYNCED = "SYNCED";
+    public static final String STATUS_FAILED = "FAILED";
+    public static final String STATUS_NEEDS_AUTH = "NEEDS_AUTH";
+    public static final String STATUS_CONFLICT = "CONFLICT";
+    public static final String STATUS_REJECTED = "REJECTED";
+
+    @PrimaryKey(autoGenerate = true)
+    public long id;
+    public long userId;
+    public String clientOpId;
+    public String entity;
+    public String action;
+    public String payloadJson;
+    public long localId;
+    public long serverId;
+    public String status;
+    public int attempts;
+    public String lastError;
+    public long createdAt;
+
+    public SyncOperation() {
+    }
+}

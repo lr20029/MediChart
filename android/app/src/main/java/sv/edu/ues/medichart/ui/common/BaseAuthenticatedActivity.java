@@ -23,6 +23,7 @@ import sv.edu.ues.medichart.R;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.profile.ProfileActivity;
+import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.Role;
 import sv.edu.ues.medichart.util.Router;
 import sv.edu.ues.medichart.util.SessionManager;
@@ -57,6 +58,47 @@ public abstract class BaseAuthenticatedActivity extends AppCompatActivity {
 
     protected boolean hasSession() {
         return !redirecting && userId > 0L;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (hasSession()) {
+            app.scheduleSync();
+            refreshSyncBanner();
+        }
+    }
+
+    /** Muestra aviso de sin conexión, sesión vencida o cambios pendientes si la pantalla lo incluye. */
+    protected void refreshSyncBanner() {
+        TextView banner = findViewById(R.id.sync_banner);
+        if (banner == null) {
+            return;
+        }
+        app.runAsync(() -> {
+            int needsAuth = app.getSyncRepository().countNeedsAuth(userId);
+            int attention = app.getSyncRepository().countAttention(userId);
+            boolean online = NetworkUtils.isOnline(this);
+            String message = null;
+            if (needsAuth > 0) {
+                message = "Inicia sesión para sincronizar los cambios pendientes.";
+            } else if (!online && attention > 0) {
+                message = "Sin conexión · " + attention + " cambio(s) pendiente(s).";
+            } else if (!online) {
+                message = "Sin conexión · trabajando con datos guardados.";
+            } else if (attention > 0) {
+                message = attention + " cambio(s) pendiente(s) de sincronizar.";
+            }
+            String text = message;
+            app.runOnMain(() -> {
+                if (isFinishing() || text == null) {
+                    banner.setVisibility(View.GONE);
+                    return;
+                }
+                banner.setText(text);
+                banner.setVisibility(View.VISIBLE);
+            });
+        });
     }
 
     protected void loadUser(Consumer<UserDto> callback) {

@@ -10,7 +10,7 @@ public interface MedicalRecordServices {
     /** Newest first; patients implicitly see only their own records. */
     List<MedicalRecordDTO> list(Integer patientId, String type);
 
-    MedicalRecordDTO create(MedicalRecordCreateDTO request);
+    MedicalRecordDTO create(MedicalRecordCreateDTO request, String clientOpId);
 
     void delete(Integer id);
 }

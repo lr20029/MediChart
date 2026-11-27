@@ -14,11 +14,13 @@ import java.util.Collections;
 import java.util.List;
 
 import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.local.entity.AppointmentCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.Formats;
+import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.Role;
 import sv.edu.ues.medichart.util.Router;
 import sv.edu.ues.medichart.util.Statuses;
@@ -90,11 +92,30 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
                 ? "Citas programadas a partir de hoy"
                 : "Citas anteriores registradas");
 
+        // 1) Lectura local inmediata (funciona sin conexión).
+        app.runAsync(() -> {
+            List<AppointmentCache> cached =
+                    app.getSyncRepository().readAppointments(patientId, staffId, from, to);
+            app.runOnMain(() -> render(toDtos(cached)));
+        });
+
+        // 2) Refresco online cuando hay red.
+        if (!NetworkUtils.isOnline(this)) {
+            refreshSyncBanner();
+            return;
+        }
         app.getRepository().appointments(patientId, staffId, from, to,
                 new AppRepository.RepoCallback<List<AppointmentDto>>() {
                     @Override
                     public void onSuccess(List<AppointmentDto> data) {
-                        render(data != null ? data : Collections.emptyList());
+                        List<AppointmentDto> fresh = data != null ? data : Collections.emptyList();
+                        app.runAsync(() -> {
+                            app.getSyncRepository().replaceAppointmentCache(
+                                    fresh, patientId, staffId, from, to);
+                            List<AppointmentCache> cached = app.getSyncRepository()
+                                    .readAppointments(patientId, staffId, from, to);
+                            app.runOnMain(() -> render(toDtos(cached)));
+                        });
                     }
 
                     @Override
@@ -102,6 +123,28 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
                         handleApiError(message, code);
                     }
                 });
+    }
+
+    private List<AppointmentDto> toDtos(List<AppointmentCache> rows) {
+        List<AppointmentDto> result = new java.util.ArrayList<>();
+        if (rows == null) {
+            return result;
+        }
+        for (AppointmentCache row : rows) {
+            AppointmentDto dto = new AppointmentDto();
+            dto.id = row.id;
+            dto.patientId = row.patientId;
+            dto.staffId = row.staffId;
+            dto.scheduledAt = row.scheduledAt;
+            dto.patientName = row.patientName;
+            dto.staffName = row.staffName;
+            dto.specialty = row.specialty;
+            dto.reason = row.reason;
+            dto.place = row.place;
+            dto.status = row.status;
+            result.add(dto);
+        }
+        return result;
     }
 
     private void render(List<AppointmentDto> appointments) {
@@ -140,7 +183,8 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
                     details, false);
             Statuses.apply((TextView) actions.findViewById(R.id.appt_status), appointment.status);
             View cancel = actions.findViewById(R.id.btn_cancel_appointment);
-            if (!upcoming || "CANCELADA".equalsIgnoreCase(value(appointment.status))) {
+            if (appointment.id < 0L || !upcoming
+                    || "CANCELADA".equalsIgnoreCase(value(appointment.status))) {
                 cancel.setVisibility(View.GONE);
             } else {
                 cancel.setOnClickListener(v -> cancel(appointment.id));

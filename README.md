@@ -172,6 +172,12 @@ Cuerpos principales:
 
 Valores habituales: tipos de registro `VISITA`, `DIAGNOSTICO`, `RECETA`, `VACUNA`, `ANTECEDENTE`; estados de laboratorio `EN_PROCESO`, `LISTO`, `DISPONIBLE`. Las respuestas de error usan JSON con `{"message":"..."}` y HTTP 400/403/409 según el caso.
 
+`POST /appointments` y `POST /medical-records` aceptan además el header opcional
+`X-Idempotency-Key` (máximo 64 caracteres). Es la base de la sincronización
+offline: si un reintento llega con la misma clave, el backend devuelve el
+recurso original en vez de crear un duplicado. Solo el usuario relacionado con
+la cita, o el creador del registro médico, puede reproducir esa operación.
+
 También hay ejemplos listos para usar en `backend/http/requests.http` y `backend/postman/apirestdemo.postman_collection.json`.
 
 ---
@@ -230,6 +236,22 @@ android\app\build\outputs\apk\debug\app-debug.apk
 1. Elige `Pixel_5` o tu dispositivo físico.
 2. Presiona el botón verde **Run** (`Shift+F10`).
 3. La app abre `LoginActivity`.
+
+### 2.5 Sincronización sin conexión (Fase 1)
+
+La app usa Room + WorkManager para trabajar con citas e historial sin red:
+
+- `AgendaActivity` e `HistorialMedicoActivity` muestran primero los datos
+  guardados en `medichart.db`; luego los refrescan desde la API si hay conexión.
+- Agendar una cita o crear una visita guarda la fila local con id negativo y
+  encola la petición. WorkManager la envía cuando vuelve la red.
+- Cada envío incluye `X-Idempotency-Key`, así que un reintento nunca duplica la
+  cita ni el registro médico.
+- Si el JWT vence mientras la app estaba offline, la operación queda en
+  `NEEDS_AUTH`; al volver a iniciar sesión se reanuda automáticamente.
+- Un banner avisa de «sin conexión», cambios pendientes o necesidad de re-login.
+
+Detalles y alcance completo en `android/README.md`, sección 7.
 
 ---
 

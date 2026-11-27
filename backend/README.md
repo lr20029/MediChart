@@ -85,10 +85,10 @@ All paths below are relative to the base URL.
 | GET | `/appointments/agenda` | yes | `?staffId=&from=&to=` (epoch millis) | `200` array of `{id,scheduledAt,patientName,reason,status}` |
 | GET | `/appointments/next` | yes | `?patientId=&from=` (epoch millis) | `200` `{id,scheduledAt,doctorName,specialty,place,status}` or `204` |
 | GET | `/appointments/counts` | yes | `?staffId=&from=&to=&patientId=` | `200` `{total,pending,patientTotal}`; missing params count as `0` |
-| POST | `/appointments` | any role except `LABORATORIO` | `AppointmentCreateDTO` | `201 APPOINTMENT_DTO`; `409` on double-booking; `403` for labs |
+| POST | `/appointments` | any role except `LABORATORIO` | `AppointmentCreateDTO`, optional `X-Idempotency-Key` | `201 APPOINTMENT_DTO`; `409` on double-booking; `403` for labs; replays return the original row |
 | POST | `/appointments/{id}/cancel` | yes | — | `200` updated appointment JSON (`CANCELADA`); `404` if absent |
 | GET | `/medical-records?patientId=&type=` | `PACIENTE`, `DOCTOR`, `ENFERMERO` | both optional | `200` array of `MEDICAL_RECORD_DTO`, newest first |
-| POST | `/medical-records` | `DOCTOR`, `ENFERMERO` | `MEDICAL_RECORD_CREATE` | `201 MEDICAL_RECORD_DTO`; `403` for patients/labs; `400` for invalid type |
+| POST | `/medical-records` | `DOCTOR`, `ENFERMERO` | `MEDICAL_RECORD_CREATE`, optional `X-Idempotency-Key` | `201 MEDICAL_RECORD_DTO`; `403` for patients/labs; `400` for invalid type; replays return the original row |
 | DELETE | `/medical-records/{id}` | `DOCTOR` | — | `204`; `403` otherwise; `404` if missing |
 | GET | `/schedules?doctorId=` | `DOCTOR` | optional | `200` array of `SCHEDULE_DTO`, `startAt` ASC |
 | POST | `/schedules` | `DOCTOR` | `{doctorId,startAt,endAt}` | `201 SCHEDULE_DTO`; `403` if not own id; `400` if `endAt <= startAt` |
@@ -97,6 +97,20 @@ All paths below are relative to the base URL.
 | GET | `/lab-orders/recent` | yes | `?limit=&patientId=&doctorId=` | `200` array of `LabOrderDTO`, authorized orders only |
 | PUT | `/lab-orders/{id}/authorize` | `PACIENTE` (owner) or `DOCTOR` | `{"labName":"Laboratorio Central","authorized":true}` | `200 LabOrderDTO`; `403` for labs; `404` if missing |
 | PUT | `/lab-orders/{id}/result` | `LABORATORIO` only | `{"status":"LISTO","note":"..."}` | `200 LabOrderDTO`; `403` if not lab or order unauthorized; `404` if missing |
+
+### Idempotencia (sincronización offline Fase 1)
+
+`POST /appointments` y `POST /medical-records` aceptan el header opcional
+`X-Idempotency-Key` (máximo 64 caracteres). El valor se guarda en
+`client_op_id` con un índice único. Si el mismo header se envía dos veces, el
+servidor devuelve el recurso creado originalmente con HTTP `201` en vez de
+insertar un duplicado. El reintento solo se permite al usuario relacionado con
+la cita (paciente o personal) o al creador del registro médico; otros usuarios
+reciben `403`. Los errores de validación se evalúan antes de guardar, por lo que
+la cola del móvil no salta las reglas clínicas ni de rol.
+
+En bases creadas antes de esta fase, Hibernate añade la columna `client_op_id`;
+si no crea los índices, ejecutar el SQL indicado en `db/script.sql`.
 
 ### DTO shapes
 

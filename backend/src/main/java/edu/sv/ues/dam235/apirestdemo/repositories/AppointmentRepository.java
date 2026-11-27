@@ -27,4 +27,6 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Intege
 
     boolean existsByStaffIdAndScheduledAtAndStatusNot(
             Integer staffId, long scheduledAt, String status);
+
+    Optional<Appointment> findByClientOpId(String clientOpId);
 }

@@ -11,6 +11,14 @@
 --
 -- Al actualizar una base de datos creada antes de la columna `authorized`:
 --   UPDATE medichart_lab_orders SET authorized = 1;
+--
+-- Al actualizar una base de datos creada antes de la sincronización offline Fase 1,
+-- Hibernate agrega las columnas client_op_id, pero puede no crear los índices
+-- únicos. Ejecutar también:
+--   CREATE UNIQUE INDEX IF NOT EXISTS uk_appt_client_op
+--     ON medichart_appointments(client_op_id);
+--   CREATE UNIQUE INDEX IF NOT EXISTS uk_medrec_client_op
+--     ON medichart_medical_records(client_op_id);
 
 CREATE DATABASE IF NOT EXISTS DBMediChart
   CHARACTER SET utf8mb4

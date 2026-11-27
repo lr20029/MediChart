@@ -56,10 +56,11 @@ compilar desde la terminal. El manifiesto habilita `INTERNET`,
    ```
 
 2. Espera la sincronización de Gradle. El proyecto usa:
-   - Android Gradle Plugin **9.1.1**, Gradle **9.4.1**
-   - **JDK 21** (fijado en `gradle.properties`)
+   - Android Gradle Plugin **9.4.1**, Gradle **9.6.0**
+   - **JDK 21** (fijado en `gradle.properties` y en `gradle/gradle-daemon-jvm.properties`)
    - Java 21, `compileSdk 36`, `targetSdk 34`, `minSdk 26`
    - Retrofit **2.11.0**, OkHttp **4.12.0**, converter Gson
+   - Room **2.7.2** y WorkManager **2.10.1** (sincronización Fase 1)
 
 3. Ejecuta en un emulador o dispositivo físico con el botón ▶.
 
@@ -253,8 +254,56 @@ app/src/main/java/sv/edu/ues/medichart/
 - Layouts XML con `findViewById`; iconos vectoriales propios y navegación
   inferior por rol.
 - Toda la interfaz está en español.
-- No hay modo offline: si el backend no responde, se muestra un mensaje y la
-  pantalla conserva su estado. No hay pagos, telemedicina ni integraciones
-  externas.
+- No hay pagos, telemedicina ni integraciones externas.
 - Para depurar las peticiones, OkHttp registra cuerpo y cabeceras con
   `HttpLoggingInterceptor` en nivel `BODY` (incluye el JWT; no usar en producción).
+
+---
+
+## 7. Sincronización sin conexión — Fase 1
+
+La app funciona con un modelo **local-first** limitado a citas e historial médico.
+
+### Qué hace
+
+- `AgendaActivity` y `HistorialMedicoActivity` leen primero de **Room** y muestran
+  los datos guardados aunque no haya red. Después, si hay conexión, consultan la
+  API y reemplazan la copia local.
+- `AgendarCitaActivity` y `MedicalRecordFormActivity` validan el formulario,
+  guardan la fila local con un **id negativo** y encolan la operación. La UI
+  muestra: «Se sincronizará automáticamente».
+- Las filas pendientes no muestran botones de cancelar/eliminar hasta que el
+  backend confirmó el id real.
+- `WorkManager` envía la cola cuando hay red (`NetworkType.CONNECTED`) con
+  `ExistingWorkPolicy.KEEP` por usuario.
+- Cada operación lleva un `X-Idempotency-Key` (UUID). El backend guarda esa clave
+  y, si un reintento llega dos veces, devuelve el recurso original en vez de
+  crear un duplicado.
+- Si el JWT venció durante el modo avión, la operación queda en `NEEDS_AUTH`.
+  Al iniciar sesión de nuevo, `LoginActivity` la devuelve a `PENDING` y lanza la
+  sincronización.
+- El banner `sync_banner` avisa de: sin conexión, cambios pendientes o necesidad
+  de volver a iniciar sesión.
+
+### Base de datos local
+
+`AppDatabase` (`medichart.db`) tiene tres tablas:
+
+| Tabla | Contenido |
+|---|---|
+| `appointment_cache` | Copia de citas; `id < 0` = pendiente |
+| `medical_record_cache` | Copia de registros; `id < 0` = pendiente |
+| `sync_operations` | Cola con `clientOpId`, payload JSON, estado e intentos |
+
+Estados de `sync_operations`: `PENDING`, `IN_FLIGHT`, `SYNCED`, `FAILED`,
+`NEEDS_AUTH`, `CONFLICT` y `REJECTED`.
+
+### Alcance de la Fase 1
+
+Incluye: caché de citas/historial, alta de citas y visitas en modo avión,
+idempotencia backend y re-login.
+
+No incluye todavía: borrados con tombstones, horarios, autorizaciones ni
+resultados de laboratorio en la cola, ni refresh token automático. Un `409` por
+conflicto médico se marca como `CONFLICT` y no se reintenta: es una decisión
+clínica que debe revisarse en el servidor.

@@ -91,6 +91,12 @@ public interface ApiService {
     @POST("appointments")
     Call<AppointmentDto> createAppointment(@Body AppointmentCreateRequest request);
 
+    /** Crea una cita con clave de idempotencia para reintentos seguros. */
+    @POST("appointments")
+    Call<AppointmentDto> createAppointment(
+            @Body AppointmentCreateRequest request,
+            @Header("X-Idempotency-Key") String clientOpId);
+
     @POST("appointments/{id}/cancel")
     Call<AppointmentDto> cancelAppointment(@Path("id") long id);
 
@@ -109,6 +115,12 @@ public interface ApiService {
 
     @POST("medical-records")
     Call<MedicalRecordDto> createMedicalRecord(@Body MedicalRecordCreateRequest request);
+
+    /** Crea un registro médico con clave de idempotencia para reintentos seguros. */
+    @POST("medical-records")
+    Call<MedicalRecordDto> createMedicalRecord(
+            @Body MedicalRecordCreateRequest request,
+            @Header("X-Idempotency-Key") String clientOpId);
 
     @DELETE("medical-records/{id}")
     Call<Void> deleteMedicalRecord(@Path("id") long id);

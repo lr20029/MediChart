@@ -20,7 +20,7 @@ public interface AppointmentServices {
 
     AppointmentStatsDTO counts(Integer staffId, long from, long to, Integer patientId);
 
-    AppointmentDTO create(AppointmentCreateDTO request);
+    AppointmentDTO create(AppointmentCreateDTO request, String clientOpId);
 
     /** Returns null when the appointment does not exist. */
     AppointmentDTO cancel(Integer id);

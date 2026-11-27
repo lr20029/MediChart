@@ -12,12 +12,14 @@ import java.util.Collections;
 import java.util.List;
 
 import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.local.entity.MedicalRecordCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordDto;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.data.remote.dto.UserSummaryDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.Formats;
+import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.Role;
 import sv.edu.ues.medichart.util.Router;
 import sv.edu.ues.medichart.util.UiUtils;
@@ -138,11 +140,30 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
             return;
         }
         ((TextView) findViewById(R.id.records_title)).setText("Registros de " + targetPatientName);
+
+        // 1) Lo ya guardado se muestra sin depender de la red.
+        app.runAsync(() -> {
+            List<MedicalRecordCache> cached =
+                    app.getSyncRepository().readMedicalRecords(targetPatientId, null);
+            app.runOnMain(() -> renderRecords(toDtos(cached)));
+        });
+
+        // 2) Si hay red, se reemplaza la copia del servidor.
+        if (!NetworkUtils.isOnline(this)) {
+            refreshSyncBanner();
+            return;
+        }
         app.getRepository().medicalRecords(targetPatientId, null,
                 new AppRepository.RepoCallback<List<MedicalRecordDto>>() {
                     @Override
                     public void onSuccess(List<MedicalRecordDto> data) {
-                        renderRecords(data != null ? data : Collections.emptyList());
+                        List<MedicalRecordDto> fresh = data != null ? data : Collections.emptyList();
+                        app.runAsync(() -> {
+                            app.getSyncRepository().replaceMedicalRecordCache(targetPatientId, fresh);
+                            List<MedicalRecordCache> cached = app.getSyncRepository()
+                                    .readMedicalRecords(targetPatientId, null);
+                            app.runOnMain(() -> renderRecords(toDtos(cached)));
+                        });
                     }
 
                     @Override
@@ -150,6 +171,33 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
                         handleApiError(message, code);
                     }
                 });
+    }
+
+    private List<MedicalRecordDto> toDtos(List<MedicalRecordCache> rows) {
+        List<MedicalRecordDto> result = new java.util.ArrayList<>();
+        if (rows == null) {
+            return result;
+        }
+        for (MedicalRecordCache row : rows) {
+            MedicalRecordDto dto = new MedicalRecordDto();
+            dto.id = row.id;
+            dto.patientId = row.patientId;
+            dto.createdById = row.createdById;
+            dto.createdByName = row.createdByName;
+            dto.type = row.type;
+            dto.title = row.title;
+            dto.description = row.description;
+            dto.bloodPressure = row.bloodPressure;
+            dto.temperature = row.temperature;
+            dto.heartRate = row.heartRate;
+            dto.symptoms = row.symptoms;
+            dto.notes = row.notes;
+            dto.diagnosis = row.diagnosis;
+            dto.prescription = row.prescription;
+            dto.createdAt = row.createdAt;
+            result.add(dto);
+        }
+        return result;
     }
 
     private void renderRecords(List<MedicalRecordDto> records) {
@@ -173,9 +221,11 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
             ((TextView) row.findViewById(R.id.record_extra)).setText(extraLine(record));
 
             View delete = row.findViewById(R.id.record_delete);
-            if (role == Role.DOCTOR) {
+            if (role == Role.DOCTOR && record.id > 0L) {
                 delete.setVisibility(View.VISIBLE);
                 delete.setOnClickListener(v -> deleteRecord(record.id));
+            } else {
+                delete.setVisibility(View.GONE);
             }
             recordContainer.addView(row);
         }

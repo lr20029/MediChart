@@ -10,12 +10,14 @@ import edu.sv.ues.dam235.apirestdemo.repositories.AppointmentRepository;
 import edu.sv.ues.dam235.apirestdemo.services.AppointmentServices;
 import edu.sv.ues.dam235.apirestdemo.utilities.CurrentUser;
 import edu.sv.ues.dam235.apirestdemo.utilities.DtoMapper;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class AppointmentServicesImpl implements AppointmentServices {
@@ -90,13 +92,20 @@ public class AppointmentServicesImpl implements AppointmentServices {
     }
 
     @Override
-    public AppointmentDTO create(AppointmentCreateDTO request) {
-        if (request == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Datos de cita inválidos");
-        }
+    public AppointmentDTO create(AppointmentCreateDTO request, String clientOpId) {
         if ("LABORATORIO".equals(currentUser.role())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "No tienes permiso para crear citas");
+        }
+        if (request == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Datos de cita inválidos");
+        }
+        String key = normalizeKey(clientOpId);
+        if (key != null) {
+            Optional<Appointment> replay = replayIfExists(key);
+            if (replay.isPresent()) {
+                return dtoMapper.toAppointmentDto(replay.get());
+            }
         }
         if (request.getPatientId() == null || request.getStaffId() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -127,7 +136,43 @@ public class AppointmentServicesImpl implements AppointmentServices {
         appointment.setPlace(request.getPlace());
         appointment.setStatus(request.getStatus() == null || request.getStatus().isBlank()
                 ? STATUS_PENDIENTE : request.getStatus());
-        return dtoMapper.toAppointmentDto(appointmentRepository.save(appointment));
+        appointment.setClientOpId(key);
+        try {
+            return dtoMapper.toAppointmentDto(appointmentRepository.saveAndFlush(appointment));
+        } catch (DataIntegrityViolationException e) {
+            // Another concurrent retry won: return the original instead of a duplicate.
+            Optional<Appointment> replay = replayIfExists(key);
+            if (replay.isPresent()) {
+                return dtoMapper.toAppointmentDto(replay.get());
+            }
+            throw e;
+        }
+    }
+
+    private Optional<Appointment> replayIfExists(String key) {
+        Optional<Appointment> existing = appointmentRepository.findByClientOpId(key);
+        if (existing.isEmpty()) {
+            return existing;
+        }
+        Integer me = currentUser.id();
+        Appointment appointment = existing.get();
+        if (!me.equals(appointment.getPatientId()) && !me.equals(appointment.getStaffId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Esa operación pertenece a otro usuario");
+        }
+        return existing;
+    }
+
+    private static String normalizeKey(String clientOpId) {
+        if (clientOpId == null || clientOpId.isBlank()) {
+            return null;
+        }
+        String key = clientOpId.trim();
+        if (key.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Clave de sincronización inválida");
+        }
+        return key;
     }
 
     @Override

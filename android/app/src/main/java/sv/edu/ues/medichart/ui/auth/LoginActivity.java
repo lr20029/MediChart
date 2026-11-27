@@ -113,6 +113,11 @@ public class LoginActivity extends AppCompatActivity {
                 }
                 app.getSession().saveToken(response.token);
                 app.getSession().save(response.user.id);
+                // Tras un nuevo login se liberan las operaciones marcadas como NEEDS_AUTH.
+                app.runAsync(() -> {
+                    app.getSyncRepository().reenqueueAfterLogin(response.user.id);
+                    app.scheduleSync();
+                });
                 startActivity(Router.dashboardIntent(LoginActivity.this, response.user.role));
                 finish();
             }

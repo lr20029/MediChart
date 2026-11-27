@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -34,8 +35,11 @@ public class MedicalRecordController {
     }
 
     @PostMapping
-    public ResponseEntity<MedicalRecordDTO> create(@RequestBody MedicalRecordCreateDTO request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(medicalRecordServices.create(request));
+    public ResponseEntity<MedicalRecordDTO> create(
+            @RequestBody MedicalRecordCreateDTO request,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String clientOpId) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(medicalRecordServices.create(request, clientOpId));
     }
 
     @DeleteMapping("/{id}")

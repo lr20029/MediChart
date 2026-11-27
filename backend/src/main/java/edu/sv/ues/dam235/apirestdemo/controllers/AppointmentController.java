@@ -9,6 +9,7 @@ import edu.sv.ues.dam235.apirestdemo.services.AppointmentServices;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -83,9 +84,11 @@ public class AppointmentController {
     }
 
     @PostMapping
-    public ResponseEntity<AppointmentDTO> create(@RequestBody AppointmentCreateDTO request) {
+    public ResponseEntity<AppointmentDTO> create(
+            @RequestBody AppointmentCreateDTO request,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String clientOpId) {
         try {
-            return ResponseEntity.status(201).body(appointmentServices.create(request));
+            return ResponseEntity.status(201).body(appointmentServices.create(request, clientOpId));
         } catch (ResponseStatusException e) {
             throw e; // 403/409/400 must keep the JSON message from ApiExceptionHandler.
         } catch (Exception e) {

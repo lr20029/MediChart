@@ -12,9 +12,8 @@ import androidx.annotation.Nullable;
 import com.google.android.material.button.MaterialButton;
 
 import sv.edu.ues.medichart.R;
-import sv.edu.ues.medichart.data.remote.AppRepository;
+import sv.edu.ues.medichart.data.local.entity.MedicalRecordCache;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordCreateRequest;
-import sv.edu.ues.medichart.data.remote.dto.MedicalRecordDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.Router;
 import sv.edu.ues.medichart.util.UiUtils;
@@ -129,20 +128,34 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
         request.prescription = allowAllTypes ? text(prescriptionInput) : "";
 
         saveButton.setEnabled(false);
-        app.getRepository().createMedicalRecord(request,
-                new AppRepository.RepoCallback<MedicalRecordDto>() {
-                    @Override
-                    public void onSuccess(MedicalRecordDto data) {
-                        UiUtils.toast(MedicalRecordFormActivity.this, "Registro guardado");
-                        finish();
-                    }
+        app.runAsync(() -> {
+            MedicalRecordCache pending = new MedicalRecordCache();
+            pending.id = app.getSyncRepository().nextLocalMedicalRecordId();
+            pending.patientId = patientId;
+            pending.createdByName = "Tú";
+            pending.type = type;
+            pending.title = title;
+            pending.description = request.description;
+            pending.bloodPressure = request.bloodPressure;
+            pending.temperature = request.temperature;
+            pending.heartRate = request.heartRate;
+            pending.symptoms = request.symptoms;
+            pending.notes = request.notes;
+            pending.diagnosis = request.diagnosis;
+            pending.prescription = request.prescription;
+            pending.createdAt = System.currentTimeMillis();
+            pending.cachedAt = System.currentTimeMillis();
 
-                    @Override
-                    public void onError(String message, int code) {
-                        saveButton.setEnabled(true);
-                        handleApiError(message, code);
-                    }
-                });
+            app.getDatabase().medicalRecordDao().insert(pending);
+            app.getSyncRepository().enqueueMedicalRecord(userId, request, pending.id);
+            app.scheduleSync();
+
+            app.runOnMain(() -> {
+                UiUtils.toast(MedicalRecordFormActivity.this,
+                        "Registro guardado. Se sincronizará automáticamente.");
+                finish();
+            });
+        });
     }
 
     private String text(EditText input) {

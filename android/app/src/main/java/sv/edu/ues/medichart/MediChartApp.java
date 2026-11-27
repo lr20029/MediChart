@@ -9,7 +9,21 @@ import android.util.Log;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import androidx.room.Room;
+import androidx.work.Constraints;
+import androidx.work.Data;
+import androidx.work.ExistingWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.OneTimeWorkRequest;
+import androidx.work.WorkManager;
+
+import com.google.gson.Gson;
+
+import sv.edu.ues.medichart.data.local.AppDatabase;
+import sv.edu.ues.medichart.data.remote.ApiClient;
 import sv.edu.ues.medichart.data.remote.AppRepository;
+import sv.edu.ues.medichart.data.sync.SyncRepository;
+import sv.edu.ues.medichart.data.sync.SyncWorker;
 import sv.edu.ues.medichart.util.SessionManager;
 
 /** Punto de entrada: cliente de la API, sesión y ejecución en segundo plano. */
@@ -21,6 +35,8 @@ public class MediChartApp extends Application {
 
     private SessionManager session;
     private AppRepository repository;
+    private AppDatabase database;
+    private SyncRepository syncRepository;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -30,6 +46,8 @@ public class MediChartApp extends Application {
         instance = this;
         session = new SessionManager(this);
         repository = new AppRepository(this);
+        database = Room.databaseBuilder(this, AppDatabase.class, "medichart.db").build();
+        syncRepository = new SyncRepository(this, database);
     }
 
     public static MediChartApp get(Context context) {
@@ -42,6 +60,33 @@ public class MediChartApp extends Application {
 
     public AppRepository getRepository() {
         return repository;
+    }
+
+    public AppDatabase getDatabase() {
+        return database;
+    }
+
+    public SyncRepository getSyncRepository() {
+        return syncRepository;
+    }
+
+    /** Programa el envío de la cola local; WorkManager espera a que haya red. */
+    public void scheduleSync() {
+        long userId = session.getUserId();
+        if (userId <= 0L) {
+            return;
+        }
+        Constraints constraints = new Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build();
+        Data input = new Data.Builder().putLong(SyncWorker.KEY_USER_ID, userId).build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(SyncWorker.class)
+                .setConstraints(constraints)
+                .setInputData(input)
+                .build();
+        WorkManager.getInstance(this)
+                .beginUniqueWork("medichart-sync-" + userId, ExistingWorkPolicy.KEEP, request)
+                .enqueue();
     }
 
     /** Ejecuta una tarea genérica fuera del hilo principal. */

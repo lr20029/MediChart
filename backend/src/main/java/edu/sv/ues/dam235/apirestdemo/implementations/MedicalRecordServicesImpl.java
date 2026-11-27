@@ -7,6 +7,7 @@ import edu.sv.ues.dam235.apirestdemo.repositories.MedicalRecordRepository;
 import edu.sv.ues.dam235.apirestdemo.services.MedicalRecordServices;
 import edu.sv.ues.dam235.apirestdemo.utilities.CurrentUser;
 import edu.sv.ues.dam235.apirestdemo.utilities.DtoMapper;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -59,7 +61,7 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
     }
 
     @Override
-    public MedicalRecordDTO create(MedicalRecordCreateDTO request) {
+    public MedicalRecordDTO create(MedicalRecordCreateDTO request, String clientOpId) {
         String role = currentUser.role();
         if ("PACIENTE".equals(role) || "LABORATORIO".equals(role)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -67,6 +69,13 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
         }
         if (request == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Datos del registro inválidos");
+        }
+        String key = normalizeKey(clientOpId);
+        if (key != null) {
+            Optional<MedicalRecord> replay = replayIfExists(key);
+            if (replay.isPresent()) {
+                return dtoMapper.toMedicalRecordDto(replay.get());
+            }
         }
 
         String type = normalizeType(request.getType());
@@ -107,8 +116,42 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
         record.setDiagnosis("ENFERMERO".equals(role) ? null : request.getDiagnosis());
         record.setPrescription("ENFERMERO".equals(role) ? null : request.getPrescription());
         record.setCreatedAt(System.currentTimeMillis());
+        record.setClientOpId(key);
 
-        return dtoMapper.toMedicalRecordDto(medicalRecordRepository.save(record));
+        try {
+            return dtoMapper.toMedicalRecordDto(medicalRecordRepository.saveAndFlush(record));
+        } catch (DataIntegrityViolationException e) {
+            Optional<MedicalRecord> replay = replayIfExists(key);
+            if (replay.isPresent()) {
+                return dtoMapper.toMedicalRecordDto(replay.get());
+            }
+            throw e;
+        }
+    }
+
+    private Optional<MedicalRecord> replayIfExists(String key) {
+        Optional<MedicalRecord> existing = medicalRecordRepository.findByClientOpId(key);
+        if (existing.isEmpty()) {
+            return existing;
+        }
+        MedicalRecord record = existing.get();
+        if (!currentUser.id().equals(record.getCreatedById())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Esa operación pertenece a otro usuario");
+        }
+        return existing;
+    }
+
+    private static String normalizeKey(String clientOpId) {
+        if (clientOpId == null || clientOpId.isBlank()) {
+            return null;
+        }
+        String key = clientOpId.trim();
+        if (key.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Clave de sincronización inválida");
+        }
+        return key;
     }
 
     @Override

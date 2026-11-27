@@ -15,9 +15,9 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.local.entity.AppointmentCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
-import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleDto;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.data.remote.dto.UserSummaryDto;
@@ -276,20 +276,30 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         AppointmentCreateRequest request = new AppointmentCreateRequest(
                 patientId, staffId, scheduledAt, reason, place, "PENDIENTE");
         submitButton.setEnabled(false);
-        app.getRepository().createAppointment(request,
-                new AppRepository.RepoCallback<AppointmentDto>() {
-                    @Override
-                    public void onSuccess(AppointmentDto data) {
-                        UiUtils.toast(AgendarCitaActivity.this, "Cita agendada");
-                        finish();
-                    }
+        app.runAsync(() -> {
+            AppointmentCache pending = new AppointmentCache();
+            pending.id = app.getSyncRepository().nextLocalAppointmentId();
+            pending.patientId = patientId;
+            pending.staffId = staffId;
+            pending.scheduledAt = scheduledAt;
+            pending.patientName = patientName.isEmpty() ? "Paciente" : patientName;
+            pending.staffName = doctorName.isEmpty() ? "Doctor" : doctorName;
+            pending.reason = reason;
+            pending.place = place;
+            pending.status = "PENDIENTE";
+            pending.cachedAt = System.currentTimeMillis();
 
-                    @Override
-                    public void onError(String message, int code) {
-                        submitButton.setEnabled(true);
-                        handleApiError(message, code);
-                    }
-                });
+            app.getDatabase().appointmentDao().insert(pending);
+            app.getSyncRepository().enqueueAppointment(userId, request, pending.id);
+            app.scheduleSync();
+
+            app.runOnMain(() -> {
+                UiUtils.toast(AgendarCitaActivity.this,
+                        "Cita guardada. Se sincronizará automáticamente.");
+                refreshSyncBanner();
+                finish();
+            });
+        });
     }
 
     private void addEmpty(LinearLayout container, String message) {
