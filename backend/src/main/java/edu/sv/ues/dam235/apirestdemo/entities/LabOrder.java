@@ -6,6 +6,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Index;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import lombok.Data;
 
@@ -48,4 +50,20 @@ public class LabOrder {
     /** True when the patient authorized this order for the lab. */
     @Column(name = "authorized", nullable = false)
     private boolean authorized;
+
+    /** Epoch millis, used for optimistic concurrency on authorize/result. */
+    @Column(name = "updated_at", nullable = false)
+    private long updatedAt;
+
+    @PrePersist
+    private void onCreate() {
+        if (updatedAt == 0) {
+            updatedAt = createdAt;
+        }
+    }
+
+    @PreUpdate
+    private void onUpdate() {
+        updatedAt = System.currentTimeMillis();
+    }
 }

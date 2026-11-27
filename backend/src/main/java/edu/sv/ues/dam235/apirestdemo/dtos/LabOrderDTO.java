@@ -17,4 +17,7 @@ public class LabOrderDTO {
     private String labName;
     private long createdAt;
     private boolean authorized;
+    private Integer patientId;
+    private Integer orderedById;
+    private long updatedAt;
 }

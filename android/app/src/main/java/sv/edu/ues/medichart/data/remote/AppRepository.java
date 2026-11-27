@@ -27,6 +27,7 @@ import sv.edu.ues.medichart.data.remote.dto.MedicalRecordCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordDto;
 import sv.edu.ues.medichart.data.remote.dto.NextAppointmentDto;
 import sv.edu.ues.medichart.data.remote.dto.ProfileUpdateRequest;
+import sv.edu.ues.medichart.data.remote.dto.RefreshRequest;
 import sv.edu.ues.medichart.data.remote.dto.RegisterRequest;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleDto;
@@ -75,7 +76,10 @@ public class AppRepository {
     public void logout(RepoCallback<Void> callback) {
         String token = session.getToken();
         String authorization = (token == null || token.isEmpty()) ? "" : "Bearer " + token;
-        enqueue(api.logout(authorization), callback);
+        String refreshToken = session.getRefreshToken();
+        RefreshRequest body = (refreshToken == null || refreshToken.isEmpty())
+                ? new RefreshRequest("") : new RefreshRequest(refreshToken);
+        enqueue(api.logout(authorization, body), callback);
     }
 
     public void agenda(long staffId, long from, long to, RepoCallback<List<AgendaDto>> callback) {

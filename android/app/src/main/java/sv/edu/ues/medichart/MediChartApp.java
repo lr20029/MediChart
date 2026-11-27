@@ -46,7 +46,9 @@ public class MediChartApp extends Application {
         instance = this;
         session = new SessionManager(this);
         repository = new AppRepository(this);
-        database = Room.databaseBuilder(this, AppDatabase.class, "medichart.db").build();
+        database = Room.databaseBuilder(this, AppDatabase.class, "medichart.db")
+                .addMigrations(AppDatabase.MIGRATION_1_2)
+                .build();
         syncRepository = new SyncRepository(this, database);
     }
 

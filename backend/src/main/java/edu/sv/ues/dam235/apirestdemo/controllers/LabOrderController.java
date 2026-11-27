@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -58,20 +59,40 @@ public class LabOrderController {
 
     @PutMapping("/{id}/authorize")
     public ResponseEntity<LabOrderDTO> authorize(@PathVariable Integer id,
-                                                 @RequestBody AuthorizeLabOrderDTO request) {
-        return ResponseEntity.ok(labServices.authorize(id, request));
+                                                 @RequestBody AuthorizeLabOrderDTO request,
+                                                 @RequestHeader(value = "If-Match", required = false)
+                                                 String ifMatch) {
+        return ResponseEntity.ok(labServices.authorize(id, request, parseExpectedUpdatedAt(ifMatch)));
     }
 
     @PutMapping("/{id}/result")
     public ResponseEntity<LabOrderDTO> saveResult(@PathVariable Integer id,
-                                                  @Valid @RequestBody LabResultDTO request) {
+                                                  @Valid @RequestBody LabResultDTO request,
+                                                  @RequestHeader(value = "If-Match", required = false)
+                                                  String ifMatch) {
         try {
-            return ResponseEntity.ok(labServices.saveResult(id, request));
+            return ResponseEntity.ok(labServices.saveResult(id, request, parseExpectedUpdatedAt(ifMatch)));
         } catch (ResponseStatusException e) {
-            throw e; // 403/404 must keep the JSON message from ApiExceptionHandler.
+            throw e; // 403/404/409 must keep the JSON message from ApiExceptionHandler.
         } catch (Exception e) {
             log.error("Save lab result error", e);
             return ResponseEntity.status(500).build();
+        }
+    }
+
+    /** If-Match llega como número o como cadena entre comillas ("123"). */
+    private static Long parseExpectedUpdatedAt(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String text = value.trim();
+        if (text.length() >= 2 && text.startsWith("\"") && text.endsWith("\"")) {
+            text = text.substring(1, text.length() - 1).trim();
+        }
+        try {
+            return Long.parseLong(text);
+        } catch (NumberFormatException e) {
+            return null; // Compatibilidad con clientes que envían otro formato.
         }
     }
 }

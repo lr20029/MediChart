@@ -111,7 +111,7 @@ public class LoginActivity extends AppCompatActivity {
                     passwordLayout.setError("Correo o contraseña incorrectos");
                     return;
                 }
-                app.getSession().saveToken(response.token);
+                app.getSession().saveTokens(response.token, response.refreshToken);
                 app.getSession().save(response.user.id);
                 // Tras un nuevo login se liberan las operaciones marcadas como NEEDS_AUTH.
                 app.runAsync(() -> {

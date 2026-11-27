@@ -22,6 +22,7 @@ import sv.edu.ues.medichart.ui.lab.LabOrdersActivity;
 import sv.edu.ues.medichart.ui.lab.SelectLabActivity;
 import sv.edu.ues.medichart.ui.nurse.NurseDashboardActivity;
 import sv.edu.ues.medichart.ui.patient.PatientDashboardActivity;
+import sv.edu.ues.medichart.ui.sync.SyncStatusActivity;
 
 /** Centraliza la navegación entre actividades. */
 public final class Router {
@@ -44,6 +45,7 @@ public final class Router {
     public static final String EXTRA_ORDER_LAB_NAME = "extra_order_lab_name";
     public static final String EXTRA_ORDER_CREATED_AT = "extra_order_created_at";
     public static final String EXTRA_ORDER_AUTHORIZED = "extra_order_authorized";
+    public static final String EXTRA_ORDER_UPDATED_AT = "extra_order_updated_at";
     public static final String EXTRA_LAB_NAME = "extra_lab_name";
 
     private Router() {
@@ -127,6 +129,7 @@ public final class Router {
         intent.putExtra(EXTRA_ORDER_LAB_NAME, order.labName);
         intent.putExtra(EXTRA_ORDER_CREATED_AT, order.createdAt);
         intent.putExtra(EXTRA_ORDER_AUTHORIZED, order.authorized);
+        intent.putExtra(EXTRA_ORDER_UPDATED_AT, order.updatedAt);
         activity.startActivity(intent);
     }
 
@@ -135,6 +138,10 @@ public final class Router {
         intent.putExtra(EXTRA_ORDER_ID, orderId);
         intent.putExtra(EXTRA_LAB_NAME, labName);
         activity.startActivity(intent);
+    }
+
+    public static void openSyncStatus(Activity activity) {
+        activity.startActivity(new Intent(activity, SyncStatusActivity.class));
     }
 
     public static void openPlaceholder(Activity activity, String title, int navItemId) {

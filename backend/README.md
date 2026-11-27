@@ -58,9 +58,10 @@ MariaDB, Java 17, Lombok. The Java package remains `edu.sv.ues.dam235.apirestdem
 
 ## Authentication
 
-Send `Authorization: Bearer <token>` on every endpoint except `POST auth/login` and
-`POST users/register`. Tokens carry an `authorities` claim `ROLE_<ROLE>`; the filter restores it
-into the Spring Security context. Invalid, expired or logged-out tokens get **401**.
+Send `Authorization: Bearer <token>` on every endpoint except `POST auth/login`,
+`POST auth/refresh` and `POST users/register`. Tokens carry an `authorities` claim
+`ROLE_<ROLE>` and a `tokenType` claim (`access` or `refresh`); the filter restores
+authorities into the Spring Security context. Invalid, expired or logged-out tokens get **401**.
 Logout keeps an in-memory blacklist (restarting the server clears it).
 
 All four roles (`PACIENTE`, `DOCTOR`, `ENFERMERO`, `LABORATORIO`) can read appointments, users and
@@ -73,8 +74,9 @@ All paths below are relative to the base URL.
 
 | Method | Path | Auth | Request | Success |
 | --- | --- | --- | --- | --- |
-| POST | `/auth/login` | no | `{"user":"...","pass":"..."}` | `200 TokenDTO`; `401` on bad credentials |
-| POST | `/auth/logout` | yes | `Authorization: Bearer <token>` | `200` / `500` |
+| POST | `/auth/login` | no | `{"user":"...","pass":"..."}` | `200 TokenDTO` (access + refresh); `401` on bad credentials |
+| POST | `/auth/refresh` | no | `{"refreshToken":"..."}` | `200 TokenDTO` with a new access **and** refresh token; `401` if invalid |
+| POST | `/auth/logout` | yes | `Authorization: Bearer <token>` and optional `{"refreshToken":"..."}` | `200` / `500`; invalidates both tokens |
 | POST | `/users/register` | no | `RegisterDTO` | `201 TokenDTO` (logs in immediately); `409` if email exists |
 | GET | `/users/me` | yes | — | `200 UserDTO` (now includes `address`, `services`) |
 | PUT | `/users/me` | yes | `ProfileUpdateDTO` | `200 UserDTO`; `409` if email belongs to another user |
@@ -91,30 +93,43 @@ All paths below are relative to the base URL.
 | POST | `/medical-records` | `DOCTOR`, `ENFERMERO` | `MEDICAL_RECORD_CREATE`, optional `X-Idempotency-Key` | `201 MEDICAL_RECORD_DTO`; `403` for patients/labs; `400` for invalid type; replays return the original row |
 | DELETE | `/medical-records/{id}` | `DOCTOR` | — | `204`; `403` otherwise; `404` if missing |
 | GET | `/schedules?doctorId=` | `DOCTOR` | optional | `200` array of `SCHEDULE_DTO`, `startAt` ASC |
-| POST | `/schedules` | `DOCTOR` | `{doctorId,startAt,endAt}` | `201 SCHEDULE_DTO`; `403` if not own id; `400` if `endAt <= startAt` |
-| DELETE | `/schedules/{id}` | `DOCTOR` | — | `204` if owner; `403` otherwise; `404` if missing |
+| POST | `/schedules` | `DOCTOR` | `{doctorId,startAt,endAt}`, optional `X-Idempotency-Key` | `201 SCHEDULE_DTO`; `403` if not own id; `400` if `endAt <= startAt`; replays return the original row |
+| DELETE | `/schedules/{id}` | `DOCTOR` | optional `If-Match: <updatedAt>` | `204` if owner; `403` otherwise; `404` if missing; `409` if version is stale |
 | GET | `/lab-orders/stats` | yes | `?doctorId=&since=` (epoch millis) | `200` `{pending,inProcess,recent}`, authorized orders only |
 | GET | `/lab-orders/recent` | yes | `?limit=&patientId=&doctorId=` | `200` array of `LabOrderDTO`, authorized orders only |
-| PUT | `/lab-orders/{id}/authorize` | `PACIENTE` (owner) or `DOCTOR` | `{"labName":"Laboratorio Central","authorized":true}` | `200 LabOrderDTO`; `403` for labs; `404` if missing |
-| PUT | `/lab-orders/{id}/result` | `LABORATORIO` only | `{"status":"LISTO","note":"..."}` | `200 LabOrderDTO`; `403` if not lab or order unauthorized; `404` if missing |
+| PUT | `/lab-orders/{id}/authorize` | `PACIENTE` (owner) or `DOCTOR` | `{"labName":"Laboratorio Central","authorized":true}`, optional `If-Match: <updatedAt>` | `200 LabOrderDTO`; `403` for labs; `404` if missing; `409` if version is stale |
+| PUT | `/lab-orders/{id}/result` | `LABORATORIO` only | `{"status":"LISTO","note":"..."}`, optional `If-Match: <updatedAt>` | `200 LabOrderDTO`; `403` if not lab or order unauthorized; `404` if missing; `409` if version is stale |
 
-### Idempotencia (sincronización offline Fase 1)
+### Sincronización offline (Fases 1–3)
 
-`POST /appointments` y `POST /medical-records` aceptan el header opcional
-`X-Idempotency-Key` (máximo 64 caracteres). El valor se guarda en
+`POST /appointments`, `POST /medical-records` y `POST /schedules` aceptan el
+header opcional `X-Idempotency-Key` (máximo 64 caracteres). El valor se guarda en
 `client_op_id` con un índice único. Si el mismo header se envía dos veces, el
 servidor devuelve el recurso creado originalmente con HTTP `201` en vez de
 insertar un duplicado. El reintento solo se permite al usuario relacionado con
-la cita (paciente o personal) o al creador del registro médico; otros usuarios
+la cita (paciente o personal) o al creador del registro/horario; otros usuarios
 reciben `403`. Los errores de validación se evalúan antes de guardar, por lo que
 la cola del móvil no salta las reglas clínicas ni de rol.
 
-En bases creadas antes de esta fase, Hibernate añade la columna `client_op_id`;
-si no crea los índices, ejecutar el SQL indicado en `db/script.sql`.
+Los horarios y las órdenes de laboratorio tienen `updatedAt`. Las operaciones
+`DELETE /schedules/{id}`, `PUT /lab-orders/{id}/authorize` y
+`PUT /lab-orders/{id}/result` aceptan `If-Match: <updatedAt>`: si la versión no
+coincide con la del servidor, responden `409` con un mensaje en español para que
+el cliente pueda mostrar el conflicto. Si el header se omite o es `0`, la
+comprobación no se aplica (compatibilidad con clientes antiguos).
+
+`POST /auth/refresh` rota el par de tokens; el refresh token anterior sigue siendo
+válido hasta expirar porque no se añade a la blacklist. `/auth/logout` invalida
+el access y el refresh que recibe.
+
+En bases creadas antes de estas fases, Hibernate añade `client_op_id` y
+`updated_at`; si no crea los índices, ejecutar el SQL indicado en `db/script.sql`.
+Las filas antiguas tienen `updatedAt = 0`, lo que desactiva el control de versión
+para esos registros.
 
 ### DTO shapes
 
-`TokenDTO` = `{"token":"...","expireIn":"1800000","msj":null,"user":{UserDTO}}`.
+`TokenDTO` = `{"token":"...","refreshToken":"...","expireIn":"1800000","refreshExpiresIn":"604800000","msj":null,"user":{UserDTO}}`.
 
 `UserDTO` = `{id,fullName,email,phone,sex,birthDate,code,bloodType,specialty,institution,role,active,address,services}`.
 `role` is one of `PACIENTE`, `DOCTOR`, `ENFERMERO`, `LABORATORIO`. The password is never serialized.
@@ -136,9 +151,9 @@ and `specialty` case-insensitively.
 `VACUNA`, `ANTECEDENTE`. `ENFERMERO` may only create `VISITA` entries and their `diagnosis` and
 `prescription` are always returned as `null`. Only `DOCTOR` can delete records.
 
-`SCHEDULE_DTO` = `{id,doctorId,doctorName,startAt,endAt,status}` (`status` is `DISPONIBLE`).
+`SCHEDULE_DTO` = `{id,doctorId,doctorName,startAt,endAt,status,updatedAt}` (`status` is `DISPONIBLE`).
 
-`LabOrderDTO` = `{id,patientName,examName,status,note,orderedByName,labName,createdAt,authorized}`.
+`LabOrderDTO` = `{id,patientId,orderedById,patientName,examName,status,note,orderedByName,labName,createdAt,authorized,updatedAt}`.
 
 Status vocabularies:
 

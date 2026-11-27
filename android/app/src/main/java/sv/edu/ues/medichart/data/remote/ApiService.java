@@ -25,6 +25,7 @@ import sv.edu.ues.medichart.data.remote.dto.MedicalRecordCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordDto;
 import sv.edu.ues.medichart.data.remote.dto.NextAppointmentDto;
 import sv.edu.ues.medichart.data.remote.dto.ProfileUpdateRequest;
+import sv.edu.ues.medichart.data.remote.dto.RefreshRequest;
 import sv.edu.ues.medichart.data.remote.dto.RegisterRequest;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleDto;
@@ -37,8 +38,15 @@ public interface ApiService {
     @POST("auth/login")
     Call<AuthResponse> login(@Body LoginRequest request);
 
+    @POST("auth/refresh")
+    Call<AuthResponse> refresh(@Body RefreshRequest request);
+
     @POST("auth/logout")
     Call<Void> logout(@Header("Authorization") String authorization);
+
+    @POST("auth/logout")
+    Call<Void> logout(@Header("Authorization") String authorization,
+                      @Body RefreshRequest request);
 
     @POST("users/register")
     Call<AuthResponse> register(@Body RegisterRequest request);
@@ -106,8 +114,16 @@ public interface ApiService {
     @POST("schedules")
     Call<ScheduleDto> createSchedule(@Body ScheduleCreateRequest request);
 
+    /** Crea un horario con clave de idempotencia para reintentos seguros. */
+    @POST("schedules")
+    Call<ScheduleDto> createSchedule(@Body ScheduleCreateRequest request,
+                                     @Header("X-Idempotency-Key") String clientOpId);
+
     @DELETE("schedules/{id}")
     Call<Void> deleteSchedule(@Path("id") long id);
+
+    @DELETE("schedules/{id}")
+    Call<Void> deleteSchedule(@Path("id") long id, @Header("If-Match") Long expectedVersion);
 
     @GET("medical-records")
     Call<List<MedicalRecordDto>> medicalRecords(@Query("patientId") long patientId,
@@ -128,6 +144,14 @@ public interface ApiService {
     @PUT("lab-orders/{id}/authorize")
     Call<LabOrderDto> authorizeLab(@Path("id") long id, @Body LabAuthorizeRequest request);
 
+    @PUT("lab-orders/{id}/authorize")
+    Call<LabOrderDto> authorizeLab(@Path("id") long id, @Body LabAuthorizeRequest request,
+                                   @Header("If-Match") Long expectedVersion);
+
     @PUT("lab-orders/{id}/result")
     Call<LabOrderDto> saveResult(@Path("id") long id, @Body LabResultRequest request);
+
+    @PUT("lab-orders/{id}/result")
+    Call<LabOrderDto> saveResult(@Path("id") long id, @Body LabResultRequest request,
+                                 @Header("If-Match") Long expectedVersion);
 }

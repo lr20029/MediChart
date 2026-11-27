@@ -153,7 +153,7 @@ public class RegisterActivity extends AppCompatActivity {
                     UiUtils.toast(RegisterActivity.this, "No se pudo crear la cuenta");
                     return;
                 }
-                app.getSession().saveToken(response.token);
+                app.getSession().saveTokens(response.token, response.refreshToken);
                 app.getSession().save(response.user.id);
                 UiUtils.toast(RegisterActivity.this, "Cuenta creada correctamente");
                 startActivity(Router.dashboardIntent(RegisterActivity.this, response.user.role));

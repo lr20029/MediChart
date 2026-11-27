@@ -6,6 +6,17 @@
     android:background="@color/surface"
     android:orientation="vertical">
 
+    <TextView
+        android:id="@+id/sync_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="20dp"
+        android:layout_marginEnd="20dp"
+        android:background="@drawable/bg_badge_warning"
+        android:textColor="@color/on_warning_container"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -114,6 +125,16 @@
                 android:layout_marginTop="8dp"
                 android:layout_marginEnd="20dp"
                 android:text="Guardar cambios" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_sync_status"
+                style="@style/Widget.MediChart.Button.Outlined"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginStart="20dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="20dp"
+                android:text="Estado de sincronización" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btn_logout"

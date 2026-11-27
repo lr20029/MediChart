@@ -7,6 +7,7 @@ import edu.sv.ues.dam235.apirestdemo.repositories.ScheduleSlotRepository;
 import edu.sv.ues.dam235.apirestdemo.services.ScheduleServices;
 import edu.sv.ues.dam235.apirestdemo.utilities.CurrentUser;
 import edu.sv.ues.dam235.apirestdemo.utilities.DtoMapper;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 @Service
 public class ScheduleServicesImpl implements ScheduleServices {
@@ -41,11 +43,18 @@ public class ScheduleServicesImpl implements ScheduleServices {
     }
 
     @Override
-    public ScheduleDTO create(ScheduleCreateDTO request) {
+    public ScheduleDTO create(ScheduleCreateDTO request, String clientOpId) {
         if (request == null || !"DOCTOR".equals(currentUser.role())
                 || !Objects.equals(request.getDoctorId(), currentUser.id())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "No tienes permiso para gestionar este horario");
+        }
+        String key = normalizeKey(clientOpId);
+        if (key != null) {
+            Optional<ScheduleSlot> replay = replayIfExists(key);
+            if (replay.isPresent()) {
+                return dtoMapper.toScheduleDto(replay.get());
+            }
         }
         if (request.getEndAt() <= request.getStartAt()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -69,11 +78,44 @@ public class ScheduleServicesImpl implements ScheduleServices {
         slot.setStartAt(request.getStartAt());
         slot.setEndAt(request.getEndAt());
         slot.setStatus(STATUS_AVAILABLE);
-        return dtoMapper.toScheduleDto(scheduleSlotRepository.save(slot));
+        slot.setClientOpId(key);
+        try {
+            return dtoMapper.toScheduleDto(scheduleSlotRepository.saveAndFlush(slot));
+        } catch (DataIntegrityViolationException e) {
+            Optional<ScheduleSlot> replay = replayIfExists(key);
+            if (replay.isPresent()) {
+                return dtoMapper.toScheduleDto(replay.get());
+            }
+            throw e;
+        }
+    }
+
+    private Optional<ScheduleSlot> replayIfExists(String key) {
+        Optional<ScheduleSlot> existing = scheduleSlotRepository.findByClientOpId(key);
+        if (existing.isEmpty()) {
+            return existing;
+        }
+        if (!Objects.equals(currentUser.id(), existing.get().getDoctorId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Esa operación pertenece a otro usuario");
+        }
+        return existing;
+    }
+
+    private static String normalizeKey(String clientOpId) {
+        if (clientOpId == null || clientOpId.isBlank()) {
+            return null;
+        }
+        String key = clientOpId.trim();
+        if (key.length() > 64) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Clave de sincronización inválida");
+        }
+        return key;
     }
 
     @Override
-    public void delete(Integer id) {
+    public void delete(Integer id, Long expectedUpdatedAt) {
         if (!"DOCTOR".equals(currentUser.role())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "No tienes permiso para eliminar este horario");
@@ -87,6 +129,11 @@ public class ScheduleServicesImpl implements ScheduleServices {
         if (!Objects.equals(slot.getDoctorId(), currentUser.id())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "No tienes permiso para eliminar este horario");
+        }
+        if (expectedUpdatedAt != null && expectedUpdatedAt > 0
+                && expectedUpdatedAt != slot.getUpdatedAt()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El horario cambió en el servidor");
         }
         scheduleSlotRepository.delete(slot);
     }

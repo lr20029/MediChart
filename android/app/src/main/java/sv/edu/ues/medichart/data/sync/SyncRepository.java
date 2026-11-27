@@ -14,16 +14,26 @@ import retrofit2.Response;
 import sv.edu.ues.medichart.data.local.AppDatabase;
 import sv.edu.ues.medichart.data.local.dao.SyncOperationDao;
 import sv.edu.ues.medichart.data.local.entity.AppointmentCache;
+import sv.edu.ues.medichart.data.local.entity.LabOrderCache;
 import sv.edu.ues.medichart.data.local.entity.MedicalRecordCache;
+import sv.edu.ues.medichart.data.local.entity.ScheduleCache;
 import sv.edu.ues.medichart.data.local.entity.SyncOperation;
 import sv.edu.ues.medichart.data.remote.ApiClient;
 import sv.edu.ues.medichart.data.remote.ApiService;
 import sv.edu.ues.medichart.data.remote.dto.ApiError;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
+import sv.edu.ues.medichart.data.remote.dto.LabAuthorizeRequest;
+import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
+import sv.edu.ues.medichart.data.remote.dto.LabResultRequest;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordDto;
+import sv.edu.ues.medichart.data.remote.dto.ProfileUpdateRequest;
+import sv.edu.ues.medichart.data.remote.dto.ScheduleCreateRequest;
+import sv.edu.ues.medichart.data.remote.dto.ScheduleDto;
+import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.util.NetworkUtils;
+import sv.edu.ues.medichart.util.SessionManager;
 
 /** Repositorio local-first: caché de lectura y cola idempotente de escrituras. */
 public class SyncRepository {
@@ -36,12 +46,14 @@ public class SyncRepository {
     private final Context context;
     private final AppDatabase database;
     private final ApiService api;
+    private final SessionManager session;
     private final Gson gson = new Gson();
 
     public SyncRepository(Context context, AppDatabase database) {
         this.context = context.getApplicationContext();
         this.database = database;
         this.api = ApiClient.getInstance(this.context);
+        this.session = new SessionManager(this.context);
     }
 
     // -------------------- Lectura con caché --------------------
@@ -56,45 +68,142 @@ public class SyncRepository {
         return rows != null ? rows : new ArrayList<>();
     }
 
+    public List<ScheduleCache> readSchedules(Long doctorId) {
+        List<ScheduleCache> rows = database.scheduleDao().list(doctorId);
+        return rows != null ? rows : new ArrayList<>();
+    }
+
+    public List<LabOrderCache> readLabOrders(Long patientId, Long orderedById) {
+        List<LabOrderCache> rows = database.labOrderDao().list(patientId, orderedById);
+        return rows != null ? rows : new ArrayList<>();
+    }
+
     public void replaceAppointmentCache(List<AppointmentDto> rows, Long patientId, Long staffId,
-                                        long from, long to) {
+                                         long from, long to) {
         List<AppointmentCache> cached = new ArrayList<>();
         if (rows != null) {
             for (AppointmentDto dto : rows) {
-                if (dto == null) {
-                    continue;
+                if (dto != null) {
+                    cached.add(toCache(dto));
                 }
-                cached.add(toCache(dto));
             }
         }
         // Solo se sustituyen las filas del servidor; las pendientes (id < 0) se conservan.
         database.appointmentDao().deleteSynced();
         database.appointmentDao().insertAll(cached);
+        touchSync();
     }
 
     public void replaceMedicalRecordCache(long patientId, List<MedicalRecordDto> rows) {
         List<MedicalRecordCache> cached = new ArrayList<>();
         if (rows != null) {
             for (MedicalRecordDto dto : rows) {
-                if (dto == null) {
-                    continue;
+                if (dto != null) {
+                    cached.add(toCache(dto));
                 }
-                cached.add(toCache(dto));
             }
         }
         database.medicalRecordDao().deleteSynced(patientId);
         database.medicalRecordDao().insertAll(cached);
+        touchSync();
+    }
+
+    public void replaceScheduleCache(Long doctorId, List<ScheduleDto> rows) {
+        List<ScheduleCache> cached = new ArrayList<>();
+        if (rows != null) {
+            for (ScheduleDto dto : rows) {
+                if (dto != null) {
+                    cached.add(toCache(dto));
+                }
+            }
+        }
+        database.scheduleDao().deleteSynced();
+        database.scheduleDao().insertAll(cached);
+        touchSync();
+    }
+
+    public void replaceLabOrderCache(Long patientId, Long orderedById, List<LabOrderDto> rows) {
+        List<LabOrderCache> cached = new ArrayList<>();
+        if (rows != null) {
+            for (LabOrderDto dto : rows) {
+                if (dto != null) {
+                    cached.add(toCache(dto));
+                }
+            }
+        }
+        database.labOrderDao().deleteSynced(patientId, orderedById);
+        database.labOrderDao().insertAll(cached);
+        touchSync();
+    }
+
+    public long getLastSyncAt() {
+        return session.getLastSyncAt();
+    }
+
+    public void touchSync() {
+        session.saveLastSyncAt(System.currentTimeMillis());
     }
 
     // -------------------- Cola de operaciones --------------------
 
     public long enqueueAppointment(long userId, AppointmentCreateRequest request, long localId) {
-        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_APPOINTMENT, localId, request);
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_APPOINTMENT,
+                SyncOperation.ACTION_CREATE, localId, 0L, request);
         return database.syncOperationDao().insert(op);
     }
 
     public long enqueueMedicalRecord(long userId, MedicalRecordCreateRequest request, long localId) {
-        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_MEDICAL_RECORD, localId, request);
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_MEDICAL_RECORD,
+                SyncOperation.ACTION_CREATE, localId, 0L, request);
+        return database.syncOperationDao().insert(op);
+    }
+
+    public long enqueueSchedule(long userId, ScheduleCreateRequest request, long localId) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_SCHEDULE,
+                SyncOperation.ACTION_CREATE, localId, 0L, request);
+        return database.syncOperationDao().insert(op);
+    }
+
+    public long enqueueScheduleDelete(long userId, long serverId, long expectedVersion) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_SCHEDULE,
+                SyncOperation.ACTION_DELETE, serverId, expectedVersion, null);
+        op.serverId = serverId;
+        return database.syncOperationDao().insert(op);
+    }
+
+    public long enqueueAppointmentCancel(long userId, long appointmentId) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_APPOINTMENT,
+                SyncOperation.ACTION_CANCEL, appointmentId, 0L, null);
+        op.serverId = appointmentId;
+        return database.syncOperationDao().insert(op);
+    }
+
+    public long enqueueMedicalRecordDelete(long userId, long recordId) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_MEDICAL_RECORD,
+                SyncOperation.ACTION_DELETE, recordId, 0L, null);
+        op.serverId = recordId;
+        return database.syncOperationDao().insert(op);
+    }
+
+    public long enqueueLabAuthorize(long userId, long orderId,
+                                    LabAuthorizeRequest request, long expectedVersion) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_LAB_ORDER,
+                SyncOperation.ACTION_AUTHORIZE, orderId, expectedVersion, request);
+        op.serverId = orderId;
+        return database.syncOperationDao().insert(op);
+    }
+
+    public long enqueueLabResult(long userId, long orderId,
+                                 LabResultRequest request, long expectedVersion) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_LAB_ORDER,
+                SyncOperation.ACTION_RESULT, orderId, expectedVersion, request);
+        op.serverId = orderId;
+        return database.syncOperationDao().insert(op);
+    }
+
+    public long enqueueProfileUpdate(long userId, ProfileUpdateRequest request) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_PROFILE,
+                SyncOperation.ACTION_UPDATE, userId, 0L, request);
         return database.syncOperationDao().insert(op);
     }
 
@@ -108,6 +217,11 @@ public class SyncRepository {
         return min == null ? -1L : min - 1L;
     }
 
+    public long nextLocalScheduleId() {
+        Long min = database.scheduleDao().minLocalId();
+        return min == null ? -1L : min - 1L;
+    }
+
     public int countAttention(long userId) {
         return database.syncOperationDao().countAttention(userId);
     }
@@ -116,8 +230,122 @@ public class SyncRepository {
         return database.syncOperationDao().countNeedsAuth(userId);
     }
 
+    public List<SyncOperation> attentionOperations(long userId) {
+        List<SyncOperation> rows = database.syncOperationDao().attention(userId);
+        return rows != null ? rows : new ArrayList<>();
+    }
+
+    public void retryOperation(long operationId, long userId) {
+        database.syncOperationDao().retry(operationId, userId);
+    }
+
+    public void discardOperation(long operationId, long userId) {
+        database.syncOperationDao().discard(operationId, userId);
+    }
+
+    /**
+     * Resuelve un conflicto conservando el cambio local: lee la versión vigente
+     * en el servidor, la copia en la operación y la deja lista para reenviar.
+     * Debe llamarse fuera del hilo principal.
+     */
+    public boolean refreshVersionAndRetry(long operationId, long userId) {
+        SyncOperationDao dao = database.syncOperationDao();
+        SyncOperation op = dao.findById(operationId);
+        if (op == null || op.userId != userId) {
+            return false;
+        }
+        try {
+            long currentVersion = 0L;
+            long targetId = targetId(op);
+            if (SyncOperation.ENTITY_LAB_ORDER.equals(op.entity)) {
+                Response<List<LabOrderDto>> response = api.recentOrders(100, null, null).execute();
+                if (response.isSuccessful() && response.body() != null) {
+                    for (LabOrderDto dto : response.body()) {
+                        if (dto != null && dto.id == targetId) {
+                            currentVersion = dto.updatedAt;
+                            break;
+                        }
+                    }
+                }
+            } else if (SyncOperation.ENTITY_SCHEDULE.equals(op.entity)) {
+                Response<List<ScheduleDto>> response = api.schedules(userId).execute();
+                if (response.isSuccessful() && response.body() != null) {
+                    for (ScheduleDto dto : response.body()) {
+                        if (dto != null && dto.id == targetId) {
+                            currentVersion = dto.updatedAt;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (currentVersion <= 0L) {
+                return false;
+            }
+            op.expectedVersion = currentVersion;
+            op.status = SyncOperation.STATUS_PENDING;
+            op.attempts = 0;
+            op.lastError = null;
+            dao.update(op);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public void reenqueueAfterLogin(long userId) {
         database.syncOperationDao().reenqueueAfterLogin(userId);
+    }
+
+    /** Etiqueta legible para la pantalla de atención de sincronización. */
+    public static String operationLabel(SyncOperation op) {
+        if (op == null) {
+            return "Operación pendiente";
+        }
+        String entity;
+        switch (op.entity == null ? "" : op.entity) {
+            case SyncOperation.ENTITY_APPOINTMENT:
+                entity = "Cita";
+                break;
+            case SyncOperation.ENTITY_MEDICAL_RECORD:
+                entity = "Registro médico";
+                break;
+            case SyncOperation.ENTITY_SCHEDULE:
+                entity = "Horario";
+                break;
+            case SyncOperation.ENTITY_LAB_ORDER:
+                entity = "Orden de laboratorio";
+                break;
+            case SyncOperation.ENTITY_PROFILE:
+                entity = "Perfil";
+                break;
+            default:
+                entity = "Cambio";
+        }
+        String action;
+        if (SyncOperation.ACTION_DELETE.equals(op.action)) {
+            action = "eliminación";
+        } else if (SyncOperation.ACTION_CANCEL.equals(op.action)) {
+            action = "cancelación";
+        } else if (SyncOperation.ACTION_AUTHORIZE.equals(op.action)) {
+            action = "autorización";
+        } else if (SyncOperation.ACTION_RESULT.equals(op.action)) {
+            action = "resultado";
+        } else if (SyncOperation.ACTION_UPDATE.equals(op.action)) {
+            action = "actualización";
+        } else {
+            action = "creación";
+        }
+        String state;
+        if (SyncOperation.STATUS_CONFLICT.equals(op.status)) {
+            state = "Conflicto";
+        } else if (SyncOperation.STATUS_NEEDS_AUTH.equals(op.status)) {
+            state = "Requiere inicio de sesión";
+        } else if (SyncOperation.STATUS_REJECTED.equals(op.status)) {
+            state = "Rechazado";
+        } else {
+            state = "Error de conexión";
+        }
+        return entity + " · " + action + " · " + state;
     }
 
     // -------------------- Procesamiento --------------------
@@ -133,6 +361,7 @@ public class SyncRepository {
         }
 
         boolean retry = false;
+        boolean needsAuth = false;
         for (SyncOperation op : operations) {
             if (!NetworkUtils.isOnline(context)) {
                 return SyncOutcome.RETRY;
@@ -142,25 +371,9 @@ public class SyncRepository {
             dao.update(op);
 
             try {
-                if (SyncOperation.ENTITY_APPOINTMENT.equals(op.entity)) {
-                    AppointmentCreateRequest request =
-                            gson.fromJson(op.payloadJson, AppointmentCreateRequest.class);
-                    Response<AppointmentDto> response =
-                            api.createAppointment(request, op.clientOpId).execute();
-                    if (!handleResponse(op, response, dao)) {
-                        retry = true;
-                    }
-                } else if (SyncOperation.ENTITY_MEDICAL_RECORD.equals(op.entity)) {
-                    MedicalRecordCreateRequest request =
-                            gson.fromJson(op.payloadJson, MedicalRecordCreateRequest.class);
-                    Response<MedicalRecordDto> response =
-                            api.createMedicalRecord(request, op.clientOpId).execute();
-                    if (!handleResponse(op, response, dao)) {
-                        retry = true;
-                    }
-                } else {
-                    dao.markFailure(op.id, SyncOperation.STATUS_REJECTED, op.attempts + 1,
-                            "Operación no reconocida");
+                boolean ok = dispatch(op, dao);
+                if (!ok) {
+                    retry = true;
                 }
             } catch (IOException e) {
                 dao.markFailure(op.id, SyncOperation.STATUS_FAILED, op.attempts + 1,
@@ -171,44 +384,199 @@ public class SyncRepository {
                         e.getMessage() == null ? "No se pudo sincronizar" : e.getMessage());
                 retry = true;
             }
+            if (database.syncOperationDao().countNeedsAuth(userId) > 0) {
+                needsAuth = true;
+            }
+        }
+        if (!retry) {
+            touchSync();
+        }
+        if (needsAuth) {
+            return SyncOutcome.NEEDS_AUTH;
         }
         return retry ? SyncOutcome.RETRY : SyncOutcome.OK;
     }
 
-    private boolean handleResponse(SyncOperation op, Response<?> response, SyncOperationDao dao) {
+    private boolean dispatch(SyncOperation op, SyncOperationDao dao) throws IOException {
+        String key = SyncOperation.ENTITY_APPOINTMENT.equals(op.entity)
+                || SyncOperation.ENTITY_MEDICAL_RECORD.equals(op.entity)
+                || SyncOperation.ENTITY_SCHEDULE.equals(op.entity)
+                ? op.clientOpId : null;
+
+        if (SyncOperation.ENTITY_APPOINTMENT.equals(op.entity)) {
+            if (SyncOperation.ACTION_CANCEL.equals(op.action)) {
+                Response<AppointmentDto> response = api.cancelAppointment(targetId(op)).execute();
+                return handleResponse(op, response, dao, true);
+            }
+            AppointmentCreateRequest request = gson.fromJson(op.payloadJson, AppointmentCreateRequest.class);
+            Response<AppointmentDto> response = api.createAppointment(request, key).execute();
+            return handleResponse(op, response, dao, false);
+        }
+
+        if (SyncOperation.ENTITY_MEDICAL_RECORD.equals(op.entity)) {
+            if (SyncOperation.ACTION_DELETE.equals(op.action)) {
+                Response<Void> response = api.deleteMedicalRecord(targetId(op)).execute();
+                if (handleVoidResponse(op, response, dao)) {
+                    database.medicalRecordDao().deleteById(op.localId);
+                    return true;
+                }
+                return false;
+            }
+            MedicalRecordCreateRequest request = gson.fromJson(op.payloadJson, MedicalRecordCreateRequest.class);
+            Response<MedicalRecordDto> response = api.createMedicalRecord(request, key).execute();
+            return handleResponse(op, response, dao, false);
+        }
+
+        if (SyncOperation.ENTITY_SCHEDULE.equals(op.entity)) {
+            if (SyncOperation.ACTION_DELETE.equals(op.action)) {
+                Long version = op.expectedVersion > 0L ? op.expectedVersion : null;
+                Response<Void> response = api.deleteSchedule(targetId(op), version).execute();
+                if (handleVoidResponse(op, response, dao)) {
+                    database.scheduleDao().deleteById(op.localId);
+                    return true;
+                }
+                return false;
+            }
+            ScheduleCreateRequest request = gson.fromJson(op.payloadJson, ScheduleCreateRequest.class);
+            Response<ScheduleDto> response = api.createSchedule(request, key).execute();
+            return handleResponse(op, response, dao, false);
+        }
+
+        if (SyncOperation.ENTITY_LAB_ORDER.equals(op.entity)) {
+            Long version = op.expectedVersion > 0L ? op.expectedVersion : null;
+            Response<LabOrderDto> response;
+            if (SyncOperation.ACTION_AUTHORIZE.equals(op.action)) {
+                LabAuthorizeRequest request = gson.fromJson(op.payloadJson, LabAuthorizeRequest.class);
+                response = api.authorizeLab(targetId(op), request, version).execute();
+            } else if (SyncOperation.ACTION_RESULT.equals(op.action)) {
+                LabResultRequest request = gson.fromJson(op.payloadJson, LabResultRequest.class);
+                response = api.saveResult(targetId(op), request, version).execute();
+            } else {
+                dao.markFailure(op.id, SyncOperation.STATUS_REJECTED, op.attempts + 1,
+                        "Operación de laboratorio no reconocida");
+                return true;
+            }
+            return handleResponse(op, response, dao, false);
+        }
+
+        if (SyncOperation.ENTITY_PROFILE.equals(op.entity)) {
+            ProfileUpdateRequest request = gson.fromJson(op.payloadJson, ProfileUpdateRequest.class);
+            Response<UserDto> response = api.updateProfile(request).execute();
+            if (response.isSuccessful()) {
+                dao.markSynced(op.id, 0L);
+                return true;
+            }
+            return handleError(op, response, dao);
+        }
+
+        dao.markFailure(op.id, SyncOperation.STATUS_REJECTED, op.attempts + 1,
+                "Operación no reconocida");
+        return true;
+    }
+
+    private static long targetId(SyncOperation op) {
+        return op.serverId > 0L ? op.serverId : op.localId;
+    }
+
+    private boolean handleResponse(SyncOperation op, Response<?> response,
+                                   SyncOperationDao dao, boolean cancellation) throws IOException {
         if (response.isSuccessful()) {
             Object body = response.body();
             if (body instanceof AppointmentDto) {
                 AppointmentDto dto = (AppointmentDto) body;
-                database.appointmentDao().deleteById(op.localId);
-                database.appointmentDao().insert(toCache(dto));
+                if (cancellation) {
+                    // La cancelación no cambia el id; se actualiza el estado local si existe.
+                    AppointmentCache row = findAppointment(dto.id);
+                    if (row != null) {
+                        row.status = "CANCELADA";
+                        row.cachedAt = System.currentTimeMillis();
+                        database.appointmentDao().insert(row);
+                    }
+                } else {
+                    database.appointmentDao().deleteById(op.localId);
+                    database.appointmentDao().insert(toCache(dto));
+                }
                 dao.markSynced(op.id, dto.id);
-            } else if (body instanceof MedicalRecordDto) {
+                return true;
+            }
+            if (body instanceof MedicalRecordDto) {
                 MedicalRecordDto dto = (MedicalRecordDto) body;
                 database.medicalRecordDao().deleteById(op.localId);
                 database.medicalRecordDao().insert(toCache(dto));
                 dao.markSynced(op.id, dto.id);
-            } else {
-                dao.markFailure(op.id, SyncOperation.STATUS_FAILED, op.attempts + 1,
-                        "El servidor no devolvió datos");
-                return false;
+                return true;
             }
+            if (body instanceof ScheduleDto) {
+                ScheduleDto dto = (ScheduleDto) body;
+                database.scheduleDao().deleteById(op.localId);
+                database.scheduleDao().insert(toCache(dto));
+                dao.markSynced(op.id, dto.id);
+                return true;
+            }
+            if (body instanceof LabOrderDto) {
+                LabOrderDto dto = (LabOrderDto) body;
+                database.labOrderDao().insert(toCache(dto));
+                dao.markSynced(op.id, dto.id);
+                return true;
+            }
+            dao.markFailure(op.id, SyncOperation.STATUS_FAILED, op.attempts + 1,
+                    "El servidor no devolvió datos");
+            return false;
+        }
+        return handleError(op, response, dao);
+    }
+
+    private AppointmentCache findAppointment(long id) {
+        for (AppointmentCache row : database.appointmentDao().list(null, null, 0L,
+                Long.MAX_VALUE)) {
+            if (row.id == id) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private boolean handleVoidResponse(SyncOperation op, Response<Void> response,
+                                       SyncOperationDao dao) {
+        if (response.isSuccessful() || response.code() == 404) {
+            dao.markSynced(op.id, op.serverId);
             return true;
         }
+        try {
+            return handleError(op, response, dao);
+        } catch (IOException e) {
+            dao.markFailure(op.id, SyncOperation.STATUS_FAILED, op.attempts + 1,
+                    "No se pudo conectar con el servidor.");
+            return false;
+        }
+    }
 
+    private boolean handleError(SyncOperation op, Response<?> response,
+                                SyncOperationDao dao) throws IOException {
         int code = response.code();
-        String message = errorMessage(response);
         if (code == 401) {
             dao.markAllNeedsAuth(op.userId, NEEDS_AUTH_MESSAGE);
             dao.markNeedsAuth(op.id, NEEDS_AUTH_MESSAGE);
             return true;
         }
-        String status = code == 409 ? SyncOperation.STATUS_CONFLICT : SyncOperation.STATUS_REJECTED;
-        if (code >= 500) {
+        String message = errorMessage(response);
+        String status;
+        boolean retry;
+        if (code == 409) {
+            status = SyncOperation.STATUS_CONFLICT;
+            retry = false;
+        } else if (code == 400 || code == 403) {
+            status = SyncOperation.STATUS_REJECTED;
+            retry = false;
+        } else if (code >= 500) {
             status = SyncOperation.STATUS_FAILED;
+            retry = true;
+        } else {
+            status = SyncOperation.STATUS_REJECTED;
+            retry = false;
         }
         dao.markFailure(op.id, status, op.attempts + 1, message);
-        return !SyncOperation.STATUS_FAILED.equals(status);
+        return !retry;
     }
 
     private String errorMessage(Response<?> response) {
@@ -235,14 +603,16 @@ public class SyncRepository {
         return fallback;
     }
 
-    private SyncOperation newOperation(long userId, String entity, long localId, Object payload) {
+    private SyncOperation newOperation(long userId, String entity, String action,
+                                        long localId, long expectedVersion, Object payload) {
         SyncOperation op = new SyncOperation();
         op.userId = userId;
         op.clientOpId = UUID.randomUUID().toString();
         op.entity = entity;
-        op.action = SyncOperation.ACTION_CREATE;
-        op.payloadJson = gson.toJson(payload);
+        op.action = action;
+        op.payloadJson = payload == null ? null : gson.toJson(payload);
         op.localId = localId;
+        op.expectedVersion = expectedVersion;
         op.status = SyncOperation.STATUS_PENDING;
         op.attempts = 0;
         op.createdAt = System.currentTimeMillis();
@@ -254,7 +624,6 @@ public class SyncRepository {
     }
 
     private static AppointmentCache toCache(AppointmentDto dto) {
-
         AppointmentCache row = new AppointmentCache();
         row.id = dto.id;
         row.patientId = dto.patientId;
@@ -287,6 +656,37 @@ public class SyncRepository {
         row.diagnosis = dto.diagnosis;
         row.prescription = dto.prescription;
         row.createdAt = dto.createdAt;
+        row.cachedAt = System.currentTimeMillis();
+        return row;
+    }
+
+    private static ScheduleCache toCache(ScheduleDto dto) {
+        ScheduleCache row = new ScheduleCache();
+        row.id = dto.id;
+        row.doctorId = dto.doctorId;
+        row.doctorName = dto.doctorName;
+        row.startAt = dto.startAt;
+        row.endAt = dto.endAt;
+        row.status = dto.status;
+        row.updatedAt = dto.updatedAt;
+        row.cachedAt = System.currentTimeMillis();
+        return row;
+    }
+
+    private static LabOrderCache toCache(LabOrderDto dto) {
+        LabOrderCache row = new LabOrderCache();
+        row.id = dto.id;
+        row.patientId = dto.patientId;
+        row.orderedById = dto.orderedById;
+        row.patientName = dto.patientName;
+        row.examName = dto.examName;
+        row.status = dto.status;
+        row.note = dto.note;
+        row.orderedByName = dto.orderedByName;
+        row.labName = dto.labName;
+        row.createdAt = dto.createdAt;
+        row.authorized = dto.authorized;
+        row.updatedAt = dto.updatedAt;
         row.cachedAt = System.currentTimeMillis();
         return row;
     }

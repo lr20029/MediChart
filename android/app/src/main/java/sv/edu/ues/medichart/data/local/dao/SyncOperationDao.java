@@ -36,6 +36,19 @@ public interface SyncOperationDao {
     @Query("SELECT COUNT(*) FROM sync_operations WHERE userId = :userId AND status = 'NEEDS_AUTH'")
     int countNeedsAuth(long userId);
 
+    @Query("SELECT * FROM sync_operations WHERE userId = :userId "
+            + "AND status IN ('FAILED', 'CONFLICT', 'REJECTED', 'NEEDS_AUTH') "
+            + "ORDER BY createdAt DESC")
+    List<SyncOperation> attention(long userId);
+
+    @Query("UPDATE sync_operations SET status = 'PENDING', attempts = 0, lastError = NULL "
+            + "WHERE id = :id AND userId = :userId")
+    void retry(long id, long userId);
+
+    @Query("UPDATE sync_operations SET status = 'SYNCED', lastError = NULL "
+            + "WHERE id = :id AND userId = :userId")
+    void discard(long id, long userId);
+
     @Query("UPDATE sync_operations SET status = 'NEEDS_AUTH', attempts = attempts + 1, "
             + "lastError = :error WHERE id = :id")
     void markNeedsAuth(long id, String error);

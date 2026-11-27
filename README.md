@@ -121,22 +121,25 @@ Estas cuentas **ya no aparecen como botones en la pantalla de login**; debes esc
 | `SERVER_CONTEXT_PATH` | `/api/v1/medichart` |
 | `JWT_SECRET` | clave de desarrollo de 32+ caracteres |
 | `JWT_EXPIRE_MS` | `1800000` (30 minutos) |
+| `JWT_REFRESH_EXPIRE_MS` | `604800000` (7 días) |
 | `DB_URL` | `jdbc:mariadb://localhost:3306/DBMediChart` |
 | `DB_USER` | `dam235` |
 | `DB_PASSWORD` | `D@m235U35._` |
 
 ### 1.6 Endpoints
 
-Todas las rutas se prefijan con `/api/v1/medichart`. Salvo `POST /auth/login` y
-`POST /users/register`, requieren el header `Authorization: Bearer <token>`.
+Todas las rutas se prefijan con `/api/v1/medichart`. Salvo `POST /auth/login`,
+`POST /auth/refresh` y `POST /users/register`, requieren el header
+`Authorization: Bearer <token>`.
 Los timestamps (`scheduledAt`, `startAt`, `endAt`, `from`, `to`, `since`) son
 milisegundos epoch (`long`).
 
 | Método | Ruta | Parámetros / cuerpo | Descripción | Acceso |
 | --- | --- | --- | --- | --- |
-| `POST` | `/auth/login` | `{ "user": "...", "pass": "..." }` | Devuelve `token`, `expireIn` y `user` | Público; 401 si falla |
-| `POST` | `/auth/logout` | Header `Authorization` | Invalida el JWT | Autenticado |
-| `POST` | `/users/register` | `RegisterDTO` | Crea cuenta y devuelve token | Público; 201 / 409 |
+| `POST` | `/auth/login` | `{ "user": "...", "pass": "..." }` | Devuelve access y refresh token más `user` | Público; 401 si falla |
+| `POST` | `/auth/refresh` | `{ "refreshToken": "..." }` | Renueva access y refresh token | Público; 401 si es inválido |
+| `POST` | `/auth/logout` | Header `Authorization` y cuerpo opcional `{ "refreshToken": "..." }` | Invalida ambos tokens | Autenticado |
+| `POST` | `/users/register` | `RegisterDTO` | Crea cuenta y devuelve ambos tokens | Público; 201 / 409 |
 | `GET` | `/users/me` | — | Perfil del usuario actual | Autenticado |
 | `PUT` | `/users/me` | `ProfileUpdateDTO` | Actualiza perfil | Autenticado; 400 / 409 |
 | `GET` | `/doctors` | `query` opcional | Busca doctores | Autenticado |
@@ -149,15 +152,15 @@ milisegundos epoch (`long`).
 | `POST` | `/appointments` | `AppointmentCreateDTO` | Crea cita; 201 | Autenticado; 400 / 409 |
 | `POST` | `/appointments/{id}/cancel` | — | Cancela cita | Autenticado |
 | `GET` | `/schedules` | `doctorId` opcional | Lista horarios | Solo `DOCTOR` |
-| `POST` | `/schedules` | `ScheduleCreateDTO` | Crea horario; 201 | Solo `DOCTOR`; 400 / 409 |
-| `DELETE` | `/schedules/{id}` | — | Elimina horario; 204 | Solo `DOCTOR` |
+| `POST` | `/schedules` | `ScheduleCreateDTO`, header opcional `X-Idempotency-Key` | Crea horario; 201; reintentos devuelven el original | Solo `DOCTOR`; 400 / 409 |
+| `DELETE` | `/schedules/{id}` | Header opcional `If-Match` | Elimina horario; 204; 409 si la versión cambió | Solo `DOCTOR` |
 | `GET` | `/medical-records` | `patientId`, `type` | Lista registros | `PACIENTE`, `DOCTOR`, `ENFERMERO` |
 | `POST` | `/medical-records` | `MedicalRecordCreateDTO` | Crea registro; 201 | `DOCTOR` o `ENFERMERO` (solo `VISITA`) |
 | `DELETE` | `/medical-records/{id}` | — | Elimina registro; 204 | Solo `DOCTOR` |
 | `GET` | `/lab-orders/stats` | `doctorId`, `since` | Contadores de órdenes | Autenticado |
 | `GET` | `/lab-orders/recent` | `limit`, `patientId`, `doctorId` | Órdenes recientes | Autenticado |
-| `PUT` | `/lab-orders/{id}/authorize` | `{ "labName": "...", "authorized": true }` | Asigna/quita laboratorio | Autenticado; regla de dueño/tipo |
-| `PUT` | `/lab-orders/{id}/result` | `LabResultDTO` | Guarda nota/estado del resultado | Solo `LABORATORIO` en el servicio |
+| `PUT` | `/lab-orders/{id}/authorize` | `{ "labName": "...", "authorized": true }`, header opcional `If-Match` | Asigna/quita laboratorio; 409 si la versión cambió | Autenticado; regla de dueño/tipo |
+| `PUT` | `/lab-orders/{id}/result` | `LabResultDTO`, header opcional `If-Match` | Guarda nota/estado del resultado; 409 si la versión cambió | Solo `LABORATORIO` en el servicio |
 
 Cuerpos principales:
 
@@ -172,11 +175,16 @@ Cuerpos principales:
 
 Valores habituales: tipos de registro `VISITA`, `DIAGNOSTICO`, `RECETA`, `VACUNA`, `ANTECEDENTE`; estados de laboratorio `EN_PROCESO`, `LISTO`, `DISPONIBLE`. Las respuestas de error usan JSON con `{"message":"..."}` y HTTP 400/403/409 según el caso.
 
-`POST /appointments` y `POST /medical-records` aceptan además el header opcional
-`X-Idempotency-Key` (máximo 64 caracteres). Es la base de la sincronización
-offline: si un reintento llega con la misma clave, el backend devuelve el
-recurso original en vez de crear un duplicado. Solo el usuario relacionado con
-la cita, o el creador del registro médico, puede reproducir esa operación.
+`POST /appointments`, `POST /medical-records` y `POST /schedules` aceptan el
+header opcional `X-Idempotency-Key` (máximo 64 caracteres). Es la base de la
+sincronización offline: si un reintento llega con la misma clave, el backend
+devuelve el recurso original en vez de crear un duplicado. Solo el usuario
+relacionado con la cita, o el creador del registro/horario, puede reproducir esa
+operación.
+
+Horarios y órdenes de laboratorio incluyen `updatedAt`. Las operaciones de borrado
+y actualización aceptan `If-Match: <updatedAt>`: si el cliente tiene una versión
+obsoleta, el backend responde `409` con un mensaje en español.
 
 También hay ejemplos listos para usar en `backend/http/requests.http` y `backend/postman/apirestdemo.postman_collection.json`.
 
@@ -237,19 +245,25 @@ android\app\build\outputs\apk\debug\app-debug.apk
 2. Presiona el botón verde **Run** (`Shift+F10`).
 3. La app abre `LoginActivity`.
 
-### 2.5 Sincronización sin conexión (Fase 1)
+### 2.5 Sincronización sin conexión (Fases 1–3)
 
-La app usa Room + WorkManager para trabajar con citas e historial sin red:
+La app usa Room + WorkManager para trabajar sin red con citas, historial,
+horarios y laboratorio:
 
-- `AgendaActivity` e `HistorialMedicoActivity` muestran primero los datos
-  guardados en `medichart.db`; luego los refrescan desde la API si hay conexión.
-- Agendar una cita o crear una visita guarda la fila local con id negativo y
-  encola la petición. WorkManager la envía cuando vuelve la red.
+- Las cuatro entidades se leen primero de `medichart.db` y se refrescan desde la
+  API cuando hay conexión.
+- Se encolan altas de citas, visitas y horarios; borrados con tombstone;
+  cancelaciones; autorización de laboratorio; resultados y cambios de perfil.
 - Cada envío incluye `X-Idempotency-Key`, así que un reintento nunca duplica la
-  cita ni el registro médico.
-- Si el JWT vence mientras la app estaba offline, la operación queda en
-  `NEEDS_AUTH`; al volver a iniciar sesión se reanuda automáticamente.
-- Un banner avisa de «sin conexión», cambios pendientes o necesidad de re-login.
+  cita, el registro ni el horario.
+- Si el access token vence, la app renueva automáticamente el par de tokens con
+  `POST /auth/refresh` y reintenta. Si el refresh falla, la operación queda en
+  `NEEDS_AUTH` y se reanuda al iniciar sesión.
+- Horarios y laboratorio envían `If-Match` con `updatedAt`. Un `409` se muestra
+  como conflicto en **Perfil → Estado de sincronización**, donde se puede
+  reintentar, descartar o cargar la versión actual del servidor.
+- El banner avisa de sin conexión, cambios pendientes, conflictos y última
+  sincronización.
 
 Detalles y alcance completo en `android/README.md`, sección 7.
 

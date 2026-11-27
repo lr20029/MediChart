@@ -7,6 +7,17 @@
 
     <include layout="@layout/view_toolbar" />
 
+    <TextView
+        android:id="@+id/sync_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/bg_badge_warning"
+        android:textColor="@color/on_warning_container"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

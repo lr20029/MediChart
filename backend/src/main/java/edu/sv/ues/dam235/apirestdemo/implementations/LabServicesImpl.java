@@ -68,7 +68,7 @@ public class LabServicesImpl implements LabServices {
     }
 
     @Override
-    public LabOrderDTO authorize(Integer id, AuthorizeLabOrderDTO request) {
+    public LabOrderDTO authorize(Integer id, AuthorizeLabOrderDTO request, Long expectedUpdatedAt) {
         String role = currentUser.role();
         if ("LABORATORIO".equals(role)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -83,6 +83,7 @@ public class LabServicesImpl implements LabServices {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "No tienes permiso para autorizar esta orden");
         }
+        validateVersion(order, expectedUpdatedAt);
         if (request != null) {
             if (request.getLabName() != null && !request.getLabName().isBlank()) {
                 order.setLabName(request.getLabName());
@@ -93,7 +94,7 @@ public class LabServicesImpl implements LabServices {
     }
 
     @Override
-    public LabOrderDTO saveResult(Integer id, LabResultDTO request) {
+    public LabOrderDTO saveResult(Integer id, LabResultDTO request, Long expectedUpdatedAt) {
         if (!"LABORATORIO".equals(currentUser.role())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Orden no autorizada para este laboratorio");
@@ -103,6 +104,7 @@ public class LabServicesImpl implements LabServices {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Orden no autorizada para este laboratorio");
         }
+        validateVersion(order, expectedUpdatedAt);
         String newStatus = request == null ? null : request.getStatus();
         String newNote = request == null ? null : request.getNote();
         if ("DISPONIBLE".equals(newStatus) && (newNote == null || newNote.isBlank())) {
@@ -122,6 +124,15 @@ public class LabServicesImpl implements LabServices {
             }
         }
         return dtoMapper.toLabOrderDto(labOrderRepository.save(order));
+    }
+
+    /** expectedUpdatedAt 0 o null desactiva la comprobación (compatibilidad con clientes actuales). */
+    private static void validateVersion(LabOrder order, Long expectedUpdatedAt) {
+        if (expectedUpdatedAt != null && expectedUpdatedAt > 0
+                && expectedUpdatedAt != order.getUpdatedAt()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "La orden cambió en el servidor. Revisa los datos antes de reintentar.");
+        }
     }
 
     private LabOrder findOrder(Integer id) {

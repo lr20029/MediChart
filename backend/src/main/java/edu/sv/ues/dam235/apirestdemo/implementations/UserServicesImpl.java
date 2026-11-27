@@ -95,6 +95,8 @@ public class UserServicesImpl implements UserServices {
                 saved.getEmail(), saved.getPassword(),
                 List.of(new SimpleGrantedAuthority("ROLE_" + saved.getRole())));
         TokenDTO token = jwtUtil.generateToken(saved.getEmail(), principal);
+        token.setRefreshToken(jwtUtil.generateRefreshToken(saved.getEmail(), principal));
+        token.setRefreshExpiresIn(String.valueOf(jwtUtil.getRefreshExpirationMs()));
         token.setMsj(null);
         token.setUser(userDto);
         return token;

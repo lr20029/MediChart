@@ -15,4 +15,5 @@ public class ScheduleDTO {
     private long startAt;
     private long endAt;
     private String status;
+    private long updatedAt;
 }

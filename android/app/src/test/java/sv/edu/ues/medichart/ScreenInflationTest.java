@@ -40,6 +40,7 @@ public class ScreenInflationTest {
             R.layout.activity_lab_orders,
             R.layout.activity_lab_order_detail,
             R.layout.activity_select_lab,
+            R.layout.activity_sync_status,
             R.layout.view_dashboard_header,
             R.layout.view_bottom_nav,
             R.layout.view_toolbar,
@@ -54,6 +55,7 @@ public class ScreenInflationTest {
             R.layout.item_medical_record,
             R.layout.item_schedule_slot,
             R.layout.item_lab_order_full,
+            R.layout.item_sync_operation,
             R.layout.view_appointment_actions
     };
 

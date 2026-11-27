@@ -12,8 +12,8 @@ import androidx.annotation.Nullable;
 import com.google.android.material.button.MaterialButton;
 
 import sv.edu.ues.medichart.R;
-import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
+import sv.edu.ues.medichart.data.remote.dto.LabResultRequest;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.Formats;
@@ -31,6 +31,7 @@ public class LabOrderDetailActivity extends BaseAuthenticatedActivity {
     };
 
     private long orderId;
+    private long expectedVersion;
     private String status;
     private String labName;
     private String note;
@@ -50,6 +51,7 @@ public class LabOrderDetailActivity extends BaseAuthenticatedActivity {
         findViewById(R.id.btn_back).setOnClickListener(v -> finish());
 
         orderId = getIntent().getLongExtra(Router.EXTRA_ORDER_ID, 0L);
+        expectedVersion = getIntent().getLongExtra(Router.EXTRA_ORDER_UPDATED_AT, 0L);
         status = getIntent().getStringExtra(Router.EXTRA_ORDER_STATUS);
         labName = getIntent().getStringExtra(Router.EXTRA_ORDER_LAB_NAME);
         note = getIntent().getStringExtra(Router.EXTRA_ORDER_NOTE);
@@ -122,25 +124,31 @@ public class LabOrderDetailActivity extends BaseAuthenticatedActivity {
             return;
         }
         saveButton.setEnabled(false);
-        app.getRepository().saveResult(orderId, newStatus, newNote,
-                new AppRepository.RepoCallback<LabOrderDto>() {
-                    @Override
-                    public void onSuccess(LabOrderDto data) {
-                        saveButton.setEnabled(true);
-                        status = newStatus;
-                        note = newNote;
-                        Statuses.apply(statusView, status);
-                        ((TextView) findViewById(R.id.detail_note)).setText(
-                                "Nota: " + textOr(note, "Sin nota registrada"));
-                        UiUtils.toast(LabOrderDetailActivity.this, "Resultado guardado");
-                    }
+        app.runAsync(() -> {
+            LabResultRequest request = new LabResultRequest(newStatus, newNote);
+            sv.edu.ues.medichart.data.local.entity.LabOrderCache cached =
+                    app.getDatabase().labOrderDao().findById(orderId);
+            if (cached != null) {
+                cached.status = newStatus;
+                cached.note = newNote;
+                cached.cachedAt = System.currentTimeMillis();
+                app.getDatabase().labOrderDao().insert(cached);
+            }
+            app.getSyncRepository().enqueueLabResult(userId, orderId, request, expectedVersion);
+            app.scheduleSync();
 
-                    @Override
-                    public void onError(String message, int code) {
-                        saveButton.setEnabled(true);
-                        handleApiError(message, code);
-                    }
-                });
+            app.runOnMain(() -> {
+                saveButton.setEnabled(true);
+                status = newStatus;
+                note = newNote;
+                Statuses.apply(statusView, status);
+                ((TextView) findViewById(R.id.detail_note)).setText(
+                        "Nota: " + textOr(note, "Sin nota registrada"));
+                UiUtils.toast(LabOrderDetailActivity.this,
+                        "Resultado guardado. Se sincronizará automáticamente.");
+                refreshSyncBanner();
+            });
+        });
     }
 
     private String textOr(String value, String fallback) {

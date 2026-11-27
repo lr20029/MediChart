@@ -9,7 +9,7 @@ public interface ScheduleServices {
 
     List<ScheduleDTO> list(Integer doctorId);
 
-    ScheduleDTO create(ScheduleCreateDTO request);
+    ScheduleDTO create(ScheduleCreateDTO request, String clientOpId);
 
-    void delete(Integer id);
+    void delete(Integer id, Long expectedUpdatedAt);
 }

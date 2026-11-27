@@ -232,17 +232,16 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
     }
 
     private void deleteRecord(final long recordId) {
-        app.getRepository().deleteMedicalRecord(recordId, new AppRepository.RepoCallback<Void>() {
-            @Override
-            public void onSuccess(Void data) {
-                UiUtils.toast(HistorialMedicoActivity.this, "Registro eliminado");
+        // Tombstone local: desaparece al instante y se reenvía cuando haya red.
+        app.runAsync(() -> {
+            app.getDatabase().medicalRecordDao().deleteById(recordId);
+            app.getSyncRepository().enqueueMedicalRecordDelete(userId, recordId);
+            app.scheduleSync();
+            app.runOnMain(() -> {
+                UiUtils.toast(this, "Registro eliminado. Se sincronizará automáticamente.");
                 loadRecords();
-            }
-
-            @Override
-            public void onError(String message, int code) {
-                handleApiError(message, code);
-            }
+                refreshSyncBanner();
+            });
         });
     }
 

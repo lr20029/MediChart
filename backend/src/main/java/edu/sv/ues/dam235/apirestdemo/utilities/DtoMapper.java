@@ -118,7 +118,10 @@ public class DtoMapper {
                 orderedBy == null ? "Personal MediChart" : orderedBy.getFullName(),
                 order.getLabName(),
                 order.getCreatedAt(),
-                order.isAuthorized()
+                order.isAuthorized(),
+                order.getPatientId(),
+                order.getOrderedById(),
+                order.getUpdatedAt()
         );
     }
 
@@ -150,7 +153,8 @@ public class DtoMapper {
                 displayName(slot.getDoctorId(), "Doctor"),
                 slot.getStartAt(),
                 slot.getEndAt(),
-                slot.getStatus()
+                slot.getStatus(),
+                slot.getUpdatedAt()
         );
     }
 

@@ -57,6 +57,7 @@ public class ProfileActivity extends BaseAuthenticatedActivity {
                 .setText(UiUtils.initials(current.fullName));
 
         saveButton.setOnClickListener(v -> saveChanges());
+        findViewById(R.id.btn_sync_status).setOnClickListener(v -> Router.openSyncStatus(this));
         findViewById(R.id.btn_logout).setOnClickListener(v -> logout());
         findViewById(R.id.btn_logout_top).setOnClickListener(v -> logout());
 
@@ -133,31 +134,24 @@ public class ProfileActivity extends BaseAuthenticatedActivity {
         request.services = services;
 
         saveButton.setEnabled(false);
-        app.getRepository().updateProfile(request, new AppRepository.RepoCallback<UserDto>() {
-            @Override
-            public void onSuccess(UserDto updated) {
+        app.runAsync(() -> {
+            app.getSyncRepository().enqueueProfileUpdate(userId, request);
+            app.scheduleSync();
+            app.runOnMain(() -> {
                 saveButton.setEnabled(true);
-                user.fullName = updated != null ? updated.fullName : name;
-                user.email = updated != null ? updated.email : email;
-                user.phone = updated != null ? updated.phone : phone;
-                user.birthDate = updated != null ? updated.birthDate : birth;
-                user.address = updated != null ? updated.address : address;
-                user.services = updated != null ? updated.services : services;
-                UiUtils.toast(ProfileActivity.this, "Datos actualizados");
+                user.fullName = name;
+                user.email = email;
+                user.phone = phone;
+                user.birthDate = birth;
+                user.address = address;
+                user.services = services;
                 ((TextView) findViewById(R.id.profile_name)).setText(user.fullName);
                 ((TextView) findViewById(R.id.profile_avatar_letter))
                         .setText(UiUtils.initials(user.fullName));
-            }
-
-            @Override
-            public void onError(String message, int code) {
-                saveButton.setEnabled(true);
-                if (code == 409) {
-                    UiUtils.toast(ProfileActivity.this, "Ese correo ya está registrado");
-                } else {
-                    handleApiError(message, code);
-                }
-            }
+                UiUtils.toast(ProfileActivity.this,
+                        "Datos guardados. Se sincronizarán automáticamente.");
+                refreshSyncBanner();
+            });
         });
     }
 

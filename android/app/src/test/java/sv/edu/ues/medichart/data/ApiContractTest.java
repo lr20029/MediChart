@@ -25,7 +25,8 @@ public class ApiContractTest {
 
     @Test
     public void authResponse_mapsTokenAndUser() {
-        String json = "{\"token\":\"jwt-de-prueba\",\"expireIn\":\"1800000\",\"msj\":null,"
+        String json = "{\"token\":\"jwt-de-prueba\",\"refreshToken\":\"refresh-de-prueba\","
+                + "\"expireIn\":\"1800000\",\"refreshExpiresIn\":\"604800000\",\"msj\":null,"
                 + "\"user\":{\"id\":7,\"fullName\":\"Baltimore López\","
                 + "\"email\":\"paciente@medichart.com\",\"phone\":\"70000000\","
                 + "\"sex\":\"M\",\"birthDate\":\"1995-05-10\",\"code\":\"0000123\","
@@ -35,7 +36,9 @@ public class ApiContractTest {
         AuthResponse response = gson.fromJson(json, AuthResponse.class);
 
         assertEquals("jwt-de-prueba", response.token);
+        assertEquals("refresh-de-prueba", response.refreshToken);
         assertEquals("1800000", response.expireIn);
+        assertEquals("604800000", response.refreshExpiresIn);
         assertNull(response.msj);
         assertEquals(7L, response.user.id);
         assertEquals("Baltimore López", response.user.fullName);
@@ -68,13 +71,17 @@ public class ApiContractTest {
 
     @Test
     public void labOrderDto_mapsAllFields() {
-        String json = "{\"id\":22,\"patientName\":\"Ana Pérez\",\"examName\":\"Hemograma\","
+        String json = "{\"id\":22,\"patientId\":7,\"orderedById\":3,"
+                + "\"patientName\":\"Ana Pérez\",\"examName\":\"Hemograma\","
                 + "\"status\":\"EN_PROCESO\",\"note\":\"Ayuno\",\"orderedByName\":\"Dra. Lucía\","
-                + "\"labName\":\"Laboratorio San José\",\"createdAt\":1730000000000}";
+                + "\"labName\":\"Laboratorio San José\",\"createdAt\":1730000000000,"
+                + "\"authorized\":true,\"updatedAt\":1730000001234}";
 
         LabOrderDto order = gson.fromJson(json, LabOrderDto.class);
 
         assertEquals(22L, order.id);
+        assertEquals(7L, order.patientId);
+        assertEquals(3L, order.orderedById);
         assertEquals("Ana Pérez", order.patientName);
         assertEquals("Hemograma", order.examName);
         assertEquals("EN_PROCESO", order.status);
@@ -82,6 +89,8 @@ public class ApiContractTest {
         assertEquals("Dra. Lucía", order.orderedByName);
         assertEquals("Laboratorio San José", order.labName);
         assertEquals(1730000000000L, order.createdAt);
+        assertTrue(order.authorized);
+        assertEquals(1730000001234L, order.updatedAt);
     }
 
     @Test
@@ -106,9 +115,11 @@ public class ApiContractTest {
 
         ScheduleDto schedule = gson.fromJson("{\"id\":5,\"doctorId\":3,"
                 + "\"doctorName\":\"Dra. Lucía\",\"startAt\":1730000000000,"
-                + "\"endAt\":1730003600000,\"status\":\"DISPONIBLE\"}", ScheduleDto.class);
+                + "\"endAt\":1730003600000,\"status\":\"DISPONIBLE\","
+                + "\"updatedAt\":1730000000456}", ScheduleDto.class);
         assertEquals(5L, schedule.id);
         assertEquals(1730003600000L, schedule.endAt);
+        assertEquals(1730000000456L, schedule.updatedAt);
 
         MedicalRecordDto record = gson.fromJson("{\"id\":12,\"patientId\":7,"
                 + "\"patientName\":\"Ana Pérez\",\"createdById\":3,"

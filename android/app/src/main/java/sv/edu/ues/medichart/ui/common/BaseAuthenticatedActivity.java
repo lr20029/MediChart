@@ -69,7 +69,7 @@ public abstract class BaseAuthenticatedActivity extends AppCompatActivity {
         }
     }
 
-    /** Muestra aviso de sin conexión, sesión vencida o cambios pendientes si la pantalla lo incluye. */
+    /** Muestra aviso de sin conexión, sesión vencida, conflictos o último refresco. */
     protected void refreshSyncBanner() {
         TextView banner = findViewById(R.id.sync_banner);
         if (banner == null) {
@@ -78,24 +78,40 @@ public abstract class BaseAuthenticatedActivity extends AppCompatActivity {
         app.runAsync(() -> {
             int needsAuth = app.getSyncRepository().countNeedsAuth(userId);
             int attention = app.getSyncRepository().countAttention(userId);
+            long lastSyncAt = app.getSyncRepository().getLastSyncAt();
             boolean online = NetworkUtils.isOnline(this);
             String message = null;
+            boolean warning = true;
             if (needsAuth > 0) {
-                message = "Inicia sesión para sincronizar los cambios pendientes.";
+                message = "Inicia sesión para sincronizar " + needsAuth
+                        + " cambio(s). Toca para ver el detalle.";
+            } else if (attention > 0 && online) {
+                message = attention + " cambio(s) requieren revisión. Toca para resolverlos.";
             } else if (!online && attention > 0) {
-                message = "Sin conexión · " + attention + " cambio(s) pendiente(s).";
+                message = "Sin conexión · " + attention + " cambio(s) guardado(s). "
+                        + "Toca para ver el detalle.";
             } else if (!online) {
                 message = "Sin conexión · trabajando con datos guardados.";
             } else if (attention > 0) {
                 message = attention + " cambio(s) pendiente(s) de sincronizar.";
+            } else if (lastSyncAt > 0L) {
+                message = "Última sincronización: " + sv.edu.ues.medichart.util.Formats.shortDate(lastSyncAt)
+                        + " " + sv.edu.ues.medichart.util.Formats.time(lastSyncAt);
+                warning = false;
             }
             String text = message;
+            boolean isWarning = warning;
+            boolean clickable = needsAuth > 0 || attention > 0;
             app.runOnMain(() -> {
                 if (isFinishing() || text == null) {
                     banner.setVisibility(View.GONE);
                     return;
                 }
                 banner.setText(text);
+                banner.setBackgroundResource(isWarning ? R.drawable.bg_badge_warning
+                        : R.drawable.bg_badge_info);
+                banner.setOnClickListener(clickable ? v -> Router.openSyncStatus(this) : null);
+                banner.setClickable(clickable);
                 banner.setVisibility(View.VISIBLE);
             });
         });

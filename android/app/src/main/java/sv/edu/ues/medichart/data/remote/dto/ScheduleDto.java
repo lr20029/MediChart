@@ -8,4 +8,5 @@ public class ScheduleDto {
     public long startAt;
     public long endAt;
     public String status;
+    public long updatedAt;
 }

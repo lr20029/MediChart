@@ -52,6 +52,8 @@ public class AuthServicesImpl implements AuthServices {
             }
             UserDetails principal = (UserDetails) authentication.getPrincipal();
             TokenDTO token = jwtUtil.generateToken(user, principal);
+            token.setRefreshToken(jwtUtil.generateRefreshToken(user, principal));
+            token.setRefreshExpiresIn(String.valueOf(jwtUtil.getRefreshExpirationMs()));
             token.setMsj(null);
             token.setUser(dtoMapper.toUserDto(userEntity));
             return token;
@@ -64,7 +66,27 @@ public class AuthServicesImpl implements AuthServices {
     }
 
     @Override
-    public void logout(String token) {
+    public TokenDTO refresh(String refreshToken) {
+        if (!jwtUtil.validateRefreshToken(refreshToken)) {
+            return null;
+        }
+        String email = jwtUtil.extractUsername(refreshToken);
+        User userEntity = userRepository.findByEmail(email).orElse(null);
+        if (userEntity == null || !Boolean.TRUE.equals(userEntity.getActive())) {
+            return null;
+        }
+        UserDetails principal = customerDetailServices.loadUserByUsername(email);
+        TokenDTO token = jwtUtil.generateToken(email, principal);
+        token.setRefreshToken(jwtUtil.generateRefreshToken(email, principal));
+        token.setRefreshExpiresIn(String.valueOf(jwtUtil.getRefreshExpirationMs()));
+        token.setMsj(null);
+        token.setUser(dtoMapper.toUserDto(userEntity));
+        return token;
+    }
+
+    @Override
+    public void logout(String token, String refreshToken) {
         jwtUtil.invalidateToken(token);
+        jwtUtil.invalidateToken(refreshToken);
     }
 }

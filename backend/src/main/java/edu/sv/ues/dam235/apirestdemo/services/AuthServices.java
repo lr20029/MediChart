@@ -7,5 +7,8 @@ public interface AuthServices {
     /** Returns null when credentials are invalid or the account is inactive. */
     TokenDTO login(String user, String pass);
 
-    void logout(String token);
+    /** Returns null when the refresh token is invalid or the account is inactive. */
+    TokenDTO refresh(String refreshToken);
+
+    void logout(String token, String refreshToken);
 }

@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -31,6 +32,9 @@ public class JwtUtil {
 
     @Value("${app.jwt.expiration-ms}")
     private long expirationMs;
+
+    @Value("${app.jwt.refresh-expiration-ms:604800000}")
+    private long refreshExpirationMs;
 
     private final Set<String> invalidatedTokens = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
@@ -57,32 +61,67 @@ public class JwtUtil {
 
     public TokenDTO generateToken(String userName, UserDetails userDetails) {
         Map<String, Object> claims = new HashMap<>();
-        String authorities = userDetails.getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority)
-                .collect(Collectors.joining(","));
-        claims.put("authorities", authorities);
-        return createToken(claims, userName);
+        claims.put("authorities", authoritiesOf(userDetails));
+        claims.put("tokenType", "access");
+        TokenDTO newToken = createToken(claims, userName, expirationMs);
+        newToken.setExpireIn(String.valueOf(expirationMs));
+        return newToken;
     }
 
-    private TokenDTO createToken(Map<String, Object> claims, String userName) {
-        TokenDTO newToken = new TokenDTO();
-        newToken.setExpireIn(String.valueOf(expirationMs));
+    public String generateRefreshToken(String userName, UserDetails userDetails) {
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("authorities", authoritiesOf(userDetails));
+        claims.put("tokenType", "refresh");
+        claims.put("jti", UUID.randomUUID().toString());
+        return createJwt(claims, userName, refreshExpirationMs);
+    }
 
+    public long getRefreshExpirationMs() {
+        return refreshExpirationMs;
+    }
+
+    private static String authoritiesOf(UserDetails userDetails) {
+        return userDetails.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .collect(Collectors.joining(","));
+    }
+
+    private TokenDTO createToken(Map<String, Object> claims, String userName, long expiration) {
+        TokenDTO newToken = new TokenDTO();
+        newToken.setExpireIn(String.valueOf(expiration));
+        newToken.setToken(createJwt(claims, userName, expiration));
+        return newToken;
+    }
+
+    private String createJwt(Map<String, Object> claims, String userName, long expiration) {
         long now = System.currentTimeMillis();
-        String token = Jwts.builder()
+        return Jwts.builder()
                 .setClaims(claims)
                 .setSubject(userName)
                 .setIssuedAt(new Date(now))
-                .setExpiration(new Date(now + expirationMs))
+                .setExpiration(new Date(now + expiration))
                 .signWith(SignatureAlgorithm.HS256, secretKey).compact();
-
-        newToken.setToken(token);
-        return newToken;
     }
 
     public boolean validateToken(String token, UserDetails userDetails) {
         final String userName = extractUsername(token);
         return userName.equals(userDetails.getUsername()) && !isTokenExpired(token);
+    }
+
+    /** Los tokens de acceso no sirven como refresh: el claim tokenType debe ser exactamente refresh. */
+    public boolean validateRefreshToken(String token) {
+        try {
+            if (token == null || token.isBlank() || invalidatedTokens.contains(token)) {
+                return false;
+            }
+            Claims claims = extactAllClaims(token);
+            if (isTokenExpired(token)) {
+                return false;
+            }
+            return "refresh".equals(claims.get("tokenType"));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public boolean validatedTokenPermission(String token) {

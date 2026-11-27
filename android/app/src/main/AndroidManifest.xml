@@ -94,6 +94,10 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.sync.SyncStatusActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.common.PlaceholderActivity"
             android:exported="false" />
 

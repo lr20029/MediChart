@@ -60,7 +60,7 @@ compilar desde la terminal. El manifiesto habilita `INTERNET`,
    - **JDK 21** (fijado en `gradle.properties` y en `gradle/gradle-daemon-jvm.properties`)
    - Java 21, `compileSdk 36`, `targetSdk 34`, `minSdk 26`
    - Retrofit **2.11.0**, OkHttp **4.12.0**, converter Gson
-   - Room **2.7.2** y WorkManager **2.10.1** (sincronización Fase 1)
+   - Room **2.7.2** y WorkManager **2.10.1** (sincronización offline Fases 1–3)
 
 3. Ejecuta en un emulador o dispositivo físico con el botón ▶.
 
@@ -92,17 +92,20 @@ dispositivo ni red. El reporte está en
 ## 3. Flujo de autenticación (JWT)
 
 1. `POST auth/login` con `{"user":"correo","pass":"contraseña"}` devuelve
-   `{"token":"...", "expireIn":"1800000", "user":{...}}`.
-2. La app guarda el JWT y el `id` del usuario en `SharedPreferences`
+   `{"token":"...", "refreshToken":"...", "expireIn":"1800000",
+   "refreshExpiresIn":"604800000", "user":{...}}`.
+2. La app guarda ambos tokens y el `id` del usuario en `SharedPreferences`
    (`SessionManager`). **Nunca guarda contraseñas**.
 3. Un interceptor de OkHttp añade `Authorization: Bearer <token>` a todas las
-   peticiones, excepto `auth/login` y `users/register`.
-4. Si una respuesta es `401`, la sesión se cierra y la app vuelve a
-   `LoginActivity`.
+   peticiones, excepto `auth/login`, `auth/refresh` y `users/register`.
+4. Si una respuesta es `401`, el authenticador llama a `POST auth/refresh` con el
+   refresh token, guarda el par renovado y reintenta la petición original. Si el
+   refresh también falla, la operación queda en `NEEDS_AUTH` y hay que iniciar
+   sesión de nuevo.
 5. El registro (`POST users/register`) devuelve el mismo objeto de autenticación
-   y entra directamente con el rol indicado por los chips.
-6. `POST auth/logout` invalida la sesión en el backend; la app borra los datos
-   locales tanto si responde como si falla.
+   (access + refresh) y entra directamente con el rol indicado por los chips.
+6. `POST auth/logout` envía ambos tokens para invalidarlos en el backend; la app
+   borra los datos locales tanto si responde como si falla.
 7. Al reabrir la app se valida la sesión con `GET users/me`; si falla, se
    permanece en la pantalla de inicio de sesión.
 
@@ -240,7 +243,7 @@ app/src/main/java/sv/edu/ues/medichart/
 └── util/
     ├── Formats.java               Fechas y horas en español (epoch millis)
     ├── Role.java / Router.java    Roles y navegación
-    ├── SessionManager.java        id de usuario + JWT
+    ├── SessionManager.java        id de usuario, JWT, refresh y última sincronización
     ├── Statuses.java              Estados → etiquetas y colores
     └── UiUtils.java               Utilidades de interfaz
 ```
@@ -260,50 +263,55 @@ app/src/main/java/sv/edu/ues/medichart/
 
 ---
 
-## 7. Sincronización sin conexión — Fase 1
+## 7. Sincronización sin conexión — Fases 1, 2 y 3
 
-La app funciona con un modelo **local-first** limitado a citas e historial médico.
+La app funciona con un modelo **local-first**: lee de Room primero y sincroniza
+después. Todas las pantallas con datos tienen el banner `sync_banner`; desde
+**Perfil → Estado de sincronización** se abre `SyncStatusActivity`.
 
 ### Qué hace
 
-- `AgendaActivity` y `HistorialMedicoActivity` leen primero de **Room** y muestran
-  los datos guardados aunque no haya red. Después, si hay conexión, consultan la
-  API y reemplazan la copia local.
-- `AgendarCitaActivity` y `MedicalRecordFormActivity` validan el formulario,
-  guardan la fila local con un **id negativo** y encolan la operación. La UI
-  muestra: «Se sincronizará automáticamente».
-- Las filas pendientes no muestran botones de cancelar/eliminar hasta que el
-  backend confirmó el id real.
-- `WorkManager` envía la cola cuando hay red (`NetworkType.CONNECTED`) con
+- **Caché de lectura:** citas, historial médico, horarios y órdenes de
+  laboratorio se muestran aunque no haya red; al reconectar se reemplaza la copia
+  del servidor sin borrar las filas pendientes (`id < 0`).
+- **Cola de escrituras:** altas de citas, visitas y horarios; cancelación de
+  citas; borrado de registros y horarios (tombstones); autorización de
+  laboratorio; carga de resultados y actualización de perfil.
+- **Idempotencia:** cada operación lleva un `X-Idempotency-Key` (UUID). El
+  backend guarda la clave para citas, registros y horarios, por lo que un reintento
+  devuelve el recurso original en vez de crear un duplicado.
+- **WorkManager** envía la cola con `NetworkType.CONNECTED` y
   `ExistingWorkPolicy.KEEP` por usuario.
-- Cada operación lleva un `X-Idempotency-Key` (UUID). El backend guarda esa clave
-  y, si un reintento llega dos veces, devuelve el recurso original en vez de
-  crear un duplicado.
-- Si el JWT venció durante el modo avión, la operación queda en `NEEDS_AUTH`.
-  Al iniciar sesión de nuevo, `LoginActivity` la devuelve a `PENDING` y lanza la
-  sincronización.
-- El banner `sync_banner` avisa de: sin conexión, cambios pendientes o necesidad
-  de volver a iniciar sesión.
+- **Refresh automático:** un 401 renueva access y refresh token y reintenta la
+  petición. Si no hay refresh válido, la operación pasa a `NEEDS_AUTH`; al volver
+  a iniciar sesión se reencola automáticamente.
+- **Control optimista por versión:** horarios, autorización y resultados envían
+  `If-Match` con `updatedAt` leído del servidor. Un `409` se marca como
+  `CONFLICT` y no se reenvía solo.
+- **Resolución visual:** en `SyncStatusActivity` cada cambio afectado se puede
+  reintentar, descartar o, en caso de conflicto, pulsar **Usar versión actual**
+  para cargar la versión vigente del servidor y reenviar el cambio local.
+- **`lastSyncAt`:** se guarda al completar una sincronización y se muestra en el
+  banner y en la pantalla de estado.
 
 ### Base de datos local
 
-`AppDatabase` (`medichart.db`) tiene tres tablas:
+`AppDatabase` (`medichart.db`) está en la **versión 2** y migra desde la 1 con
+`MIGRATION_1_2` (sin borrar datos):
 
 | Tabla | Contenido |
 |---|---|
 | `appointment_cache` | Copia de citas; `id < 0` = pendiente |
 | `medical_record_cache` | Copia de registros; `id < 0` = pendiente |
-| `sync_operations` | Cola con `clientOpId`, payload JSON, estado e intentos |
+| `schedule_cache` | Copia de horarios; `id < 0` = pendiente |
+| `lab_order_cache` | Copia de órdenes; cambios locales optimistas |
+| `sync_operations` | Cola con `clientOpId`, payload, entidad, acción, versión esperada, estado e intentos |
 
 Estados de `sync_operations`: `PENDING`, `IN_FLIGHT`, `SYNCED`, `FAILED`,
 `NEEDS_AUTH`, `CONFLICT` y `REJECTED`.
 
-### Alcance de la Fase 1
+### Alcance
 
-Incluye: caché de citas/historial, alta de citas y visitas en modo avión,
-idempotencia backend y re-login.
-
-No incluye todavía: borrados con tombstones, horarios, autorizaciones ni
-resultados de laboratorio en la cola, ni refresh token automático. Un `409` por
-conflicto médico se marca como `CONFLICT` y no se reintenta: es una decisión
-clínica que debe revisarse en el servidor.
+Incluye: caché de las cuatro entidades, altas, borrados, cancelaciones,
+autorizaciones, resultados, perfil, idempotencia, refresh token, control por
+versión, banner, última sincronización y resolución de conflictos.

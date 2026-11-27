@@ -36,6 +36,7 @@ public class SecurityConfig {
                 .cors(cors -> cors.disable())
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/auth/login",
+                                "/auth/refresh",
                                 "/users/register",
                                 "/swagger-ui/*", "/swagger-ui/**", "/v3/*", "/v3/**",
                                 "/v3/api-docs/swagger-config")

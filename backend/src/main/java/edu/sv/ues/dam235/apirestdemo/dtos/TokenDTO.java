@@ -12,4 +12,6 @@ public class TokenDTO {
     private String expireIn;
     private String msj;
     private UserDTO user;
+    private String refreshToken;
+    private String refreshExpiresIn;
 }

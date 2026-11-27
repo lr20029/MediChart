@@ -9,15 +9,18 @@ import androidx.annotation.Nullable;
 
 import com.google.android.material.button.MaterialButton;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.local.entity.LabOrderCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.Formats;
+import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.Role;
 import sv.edu.ues.medichart.util.Router;
 import sv.edu.ues.medichart.util.Statuses;
@@ -99,11 +102,34 @@ public class LabOrdersActivity extends BaseAuthenticatedActivity {
         if (user == null) {
             return;
         }
+        Long patientId = role == Role.PACIENTE ? user.id : null;
+        Long orderedById = role == Role.DOCTOR ? user.id : null;
+
+        // 1) Lectura local inmediata (funciona sin conexión).
+        app.runAsync(() -> {
+            List<LabOrderCache> cached =
+                    app.getSyncRepository().readLabOrders(patientId, orderedById);
+            app.runOnMain(() -> render(toDtos(cached)));
+        });
+
+        if (!NetworkUtils.isOnline(this)) {
+            refreshSyncBanner();
+            return;
+        }
+
+        // 2) Refresco online.
         AppRepository.RepoCallback<List<LabOrderDto>> callback =
                 new AppRepository.RepoCallback<List<LabOrderDto>>() {
                     @Override
                     public void onSuccess(List<LabOrderDto> data) {
-                        render(data != null ? data : Collections.emptyList());
+                        List<LabOrderDto> fresh = data != null ? data : Collections.emptyList();
+                        app.runAsync(() -> {
+                            app.getSyncRepository().replaceLabOrderCache(
+                                    patientId, orderedById, fresh);
+                            List<LabOrderCache> cached =
+                                    app.getSyncRepository().readLabOrders(patientId, orderedById);
+                            app.runOnMain(() -> render(toDtos(cached)));
+                        });
                     }
 
                     @Override
@@ -123,6 +149,30 @@ public class LabOrdersActivity extends BaseAuthenticatedActivity {
                 app.getRepository().recentOrders(LIMIT, null, null, callback);
                 break;
         }
+    }
+
+    private List<LabOrderDto> toDtos(List<LabOrderCache> rows) {
+        List<LabOrderDto> result = new ArrayList<>();
+        if (rows == null) {
+            return result;
+        }
+        for (LabOrderCache row : rows) {
+            LabOrderDto dto = new LabOrderDto();
+            dto.id = row.id;
+            dto.patientId = row.patientId;
+            dto.orderedById = row.orderedById;
+            dto.patientName = row.patientName;
+            dto.examName = row.examName;
+            dto.status = row.status;
+            dto.note = row.note;
+            dto.orderedByName = row.orderedByName;
+            dto.labName = row.labName;
+            dto.createdAt = row.createdAt;
+            dto.authorized = row.authorized;
+            dto.updatedAt = row.updatedAt;
+            result.add(dto);
+        }
+        return result;
     }
 
     private void render(List<LabOrderDto> orders) {

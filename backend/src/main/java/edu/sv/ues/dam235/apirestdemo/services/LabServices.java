@@ -14,8 +14,8 @@ public interface LabServices {
     List<LabOrderDTO> recent(Integer limit, Integer patientId, Integer doctorId);
 
     /** Patient (owner) or doctor may authorize an order for the lab. */
-    LabOrderDTO authorize(Integer id, AuthorizeLabOrderDTO request);
+    LabOrderDTO authorize(Integer id, AuthorizeLabOrderDTO request, Long expectedUpdatedAt);
 
     /** LABORATORIO only, and only for authorized orders. */
-    LabOrderDTO saveResult(Integer id, LabResultDTO request);
+    LabOrderDTO saveResult(Integer id, LabResultDTO request, Long expectedUpdatedAt);
 }
