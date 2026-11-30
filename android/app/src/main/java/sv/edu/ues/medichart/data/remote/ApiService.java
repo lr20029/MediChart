@@ -17,8 +17,10 @@ import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentStatsDto;
 import sv.edu.ues.medichart.data.remote.dto.AuthResponse;
 import sv.edu.ues.medichart.data.remote.dto.LabAuthorizeRequest;
+import sv.edu.ues.medichart.data.remote.dto.LabOrderCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
 import sv.edu.ues.medichart.data.remote.dto.LabResultRequest;
+import sv.edu.ues.medichart.data.remote.dto.LabResultsRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabStatsDto;
 import sv.edu.ues.medichart.data.remote.dto.LoginRequest;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordCreateRequest;
@@ -109,7 +111,7 @@ public interface ApiService {
     Call<AppointmentDto> cancelAppointment(@Path("id") long id);
 
     @GET("schedules")
-    Call<List<ScheduleDto>> schedules(@Query("doctorId") long doctorId);
+    Call<List<ScheduleDto>> schedules(@Query("doctorId") Long doctorId);
 
     @POST("schedules")
     Call<ScheduleDto> createSchedule(@Body ScheduleCreateRequest request);
@@ -141,6 +143,13 @@ public interface ApiService {
     @DELETE("medical-records/{id}")
     Call<Void> deleteMedicalRecord(@Path("id") long id);
 
+    @POST("lab-orders")
+    Call<LabOrderDto> createLabOrder(@Body LabOrderCreateRequest request);
+
+    @POST("lab-orders")
+    Call<LabOrderDto> createLabOrder(@Body LabOrderCreateRequest request,
+                                     @Header("X-Idempotency-Key") String clientOpId);
+
     @PUT("lab-orders/{id}/authorize")
     Call<LabOrderDto> authorizeLab(@Path("id") long id, @Body LabAuthorizeRequest request);
 
@@ -154,4 +163,11 @@ public interface ApiService {
     @PUT("lab-orders/{id}/result")
     Call<LabOrderDto> saveResult(@Path("id") long id, @Body LabResultRequest request,
                                  @Header("If-Match") Long expectedVersion);
+
+    @PUT("lab-orders/{id}/results")
+    Call<LabOrderDto> saveLabResults(@Path("id") long id, @Body LabResultsRequest request);
+
+    @PUT("lab-orders/{id}/results")
+    Call<LabOrderDto> saveLabResults(@Path("id") long id, @Body LabResultsRequest request,
+                                     @Header("If-Match") Long expectedVersion);
 }

@@ -7,16 +7,19 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.local.entity.AppointmentCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.AgendaDto;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentStatsDto;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.Formats;
+import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.Router;
 import sv.edu.ues.medichart.util.Statuses;
 
@@ -62,6 +65,10 @@ public class NurseDashboardActivity extends BaseAuthenticatedActivity {
     private void loadSummary(UserDto current) {
         long start = Formats.startOfToday();
         long end = Formats.endOfToday();
+        if (!NetworkUtils.isOnline(this)) {
+            loadCachedSummary(current.id, start, end);
+            return;
+        }
         pendingRequests = 2;
 
         app.getRepository().appointmentCounts(current.id, start, end, null,
@@ -95,6 +102,43 @@ public class NurseDashboardActivity extends BaseAuthenticatedActivity {
                 });
     }
 
+    /** El panel de enfermería también muestra las citas guardadas cuando no hay red. */
+    private void loadCachedSummary(long nurseId, long start, long end) {
+        app.runAsync(() -> {
+            List<AppointmentCache> rows =
+                    app.getSyncRepository().readAppointments(null, nurseId, start, end);
+            List<AgendaDto> cached = new ArrayList<>();
+            int pending = 0;
+            for (AppointmentCache row : rows) {
+                AgendaDto slot = new AgendaDto();
+                slot.id = row.id;
+                slot.patientId = row.patientId;
+                slot.scheduledAt = row.scheduledAt;
+                slot.patientName = row.patientName;
+                slot.reason = row.reason;
+                slot.status = row.status;
+                cached.add(slot);
+                if ("PENDIENTE".equalsIgnoreCase(row.status)) {
+                    pending++;
+                }
+            }
+            final List<AgendaDto> result = cached;
+            final int pendingCount = pending;
+            app.runOnMain(() -> {
+                if (isFinishing()) {
+                    return;
+                }
+                statsContainer.removeAllViews();
+                addStat(statsContainer, String.valueOf(result.size()),
+                        "Tareas asignadas hoy", R.drawable.ic_clipboard, "primary");
+                addStat(statsContainer, String.valueOf(pendingCount),
+                        "Pendientes", R.drawable.ic_clock, "warning");
+                renderAgenda(result);
+                refreshSyncBanner();
+            });
+        });
+    }
+
     private void requestFinished() {
         if (--pendingRequests == 0 && !isFinishing()) {
             addStat(statsContainer, String.valueOf(counts != null ? counts.total : 0),
@@ -113,8 +157,8 @@ public class NurseDashboardActivity extends BaseAuthenticatedActivity {
             ((TextView) row.findViewById(R.id.slot_patient)).setText(slot.patientName);
             ((TextView) row.findViewById(R.id.slot_reason)).setText(slot.reason);
             Statuses.apply(row.findViewById(R.id.slot_status), slot.status);
-            row.setOnClickListener(v ->
-                    Router.openHistorial(this, R.id.nav_history, false, true));
+            row.setOnClickListener(v -> Router.openMedicalRecordForm(
+                    this, slot.patientId, slot.patientName, false, slot.id));
             agendaContainer.addView(row);
         }
     }

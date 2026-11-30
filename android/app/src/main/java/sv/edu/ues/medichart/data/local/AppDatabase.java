@@ -10,11 +10,13 @@ import sv.edu.ues.medichart.data.local.dao.LabOrderDao;
 import sv.edu.ues.medichart.data.local.dao.MedicalRecordDao;
 import sv.edu.ues.medichart.data.local.dao.ScheduleDao;
 import sv.edu.ues.medichart.data.local.dao.SyncOperationDao;
+import sv.edu.ues.medichart.data.local.dao.UserDao;
 import sv.edu.ues.medichart.data.local.entity.AppointmentCache;
 import sv.edu.ues.medichart.data.local.entity.LabOrderCache;
 import sv.edu.ues.medichart.data.local.entity.MedicalRecordCache;
 import sv.edu.ues.medichart.data.local.entity.ScheduleCache;
 import sv.edu.ues.medichart.data.local.entity.SyncOperation;
+import sv.edu.ues.medichart.data.local.entity.UserCache;
 
 /** Base local de MediChart: caché de lectura y cola de escrituras pendientes. */
 @Database(entities = {
@@ -22,8 +24,9 @@ import sv.edu.ues.medichart.data.local.entity.SyncOperation;
         MedicalRecordCache.class,
         ScheduleCache.class,
         LabOrderCache.class,
-        SyncOperation.class
-}, version = 2, exportSchema = false)
+        SyncOperation.class,
+        UserCache.class
+}, version = 4, exportSchema = false)
 public abstract class AppDatabase extends RoomDatabase {
 
     public static final Migration MIGRATION_1_2 = new Migration(1, 2) {
@@ -59,6 +62,40 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    public static final Migration MIGRATION_2_3 = new Migration(2, 3) {
+        @Override
+        public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("CREATE TABLE IF NOT EXISTS `user_cache` ("
+                    + "`id` INTEGER NOT NULL, "
+                    + "`fullName` TEXT, "
+                    + "`email` TEXT, "
+                    + "`phone` TEXT, "
+                    + "`sex` TEXT, "
+                    + "`birthDate` TEXT, "
+                    + "`code` TEXT, "
+                    + "`bloodType` TEXT, "
+                    + "`specialty` TEXT, "
+                    + "`institution` TEXT, "
+                    + "`role` TEXT, "
+                    + "`active` INTEGER NOT NULL, "
+                    + "`address` TEXT, "
+                    + "`services` TEXT, "
+                    + "`category` TEXT, "
+                    + "`cachedAt` INTEGER NOT NULL, "
+                    + "PRIMARY KEY(`id`))");
+        }
+    };
+
+    public static final Migration MIGRATION_3_4 = new Migration(3, 4) {
+        @Override
+        public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE `user_cache` ADD COLUMN `passwordHash` TEXT");
+            database.execSQL("ALTER TABLE `medical_record_cache` "
+                    + "ADD COLUMN `appointmentId` INTEGER NOT NULL DEFAULT 0");
+            database.execSQL("ALTER TABLE `lab_order_cache` ADD COLUMN `resultsJson` TEXT");
+        }
+    };
+
     public abstract AppointmentDao appointmentDao();
 
     public abstract MedicalRecordDao medicalRecordDao();
@@ -68,4 +105,6 @@ public abstract class AppDatabase extends RoomDatabase {
     public abstract LabOrderDao labOrderDao();
 
     public abstract SyncOperationDao syncOperationDao();
+
+    public abstract UserDao userDao();
 }

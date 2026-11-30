@@ -16,10 +16,14 @@ import java.util.Locale;
 
 import sv.edu.ues.medichart.MediChartApp;
 import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.local.entity.UserCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.AuthResponse;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
+import sv.edu.ues.medichart.data.sync.SyncRepository;
+import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.Router;
+import sv.edu.ues.medichart.util.UiUtils;
 import sv.edu.ues.medichart.util.Validators;
 
 public class LoginActivity extends AppCompatActivity {
@@ -62,23 +66,47 @@ public class LoginActivity extends AppCompatActivity {
     }
 
     private void resumeSession() {
+        if (!NetworkUtils.isOnline(this) || !app.getSession().hasToken()) {
+            resumeOffline();
+            return;
+        }
         app.getRepository().me(new AppRepository.RepoCallback<UserDto>() {
             @Override
             public void onSuccess(UserDto current) {
                 if (current == null || current.id <= 0L) {
-                    app.getSession().clear();
+                    resumeOffline();
                     return;
                 }
                 app.getSession().save(current.id);
+                app.getSession().saveUserRole(current.role);
+                app.runAsync(() -> app.getSyncRepository().saveCurrentUser(current));
                 startActivity(Router.dashboardIntent(LoginActivity.this, current.role));
                 finish();
             }
 
             @Override
             public void onError(String message, int code) {
-                app.getSession().clear();
+                if (!NetworkUtils.isOnline(LoginActivity.this)) {
+                    resumeOffline();
+                } else {
+                    app.getSession().clear();
+                }
             }
         });
+    }
+
+    /** Reanuda una sesión guardada sin depender del token ni de la red. */
+    private void resumeOffline() {
+        UserCache cached = app.getSyncRepository().readUser(app.getSession().getUserId());
+        UserDto current = SyncRepository.toDto(cached);
+        if (current == null || current.id <= 0L) {
+            app.getSession().clear();
+            return;
+        }
+        app.getSession().save(current.id);
+        app.getSession().saveUserRole(current.role);
+        startActivity(Router.dashboardIntent(this, current.role));
+        finish();
     }
 
     private void attemptLogin() {
@@ -113,8 +141,11 @@ public class LoginActivity extends AppCompatActivity {
                 }
                 app.getSession().saveTokens(response.token, response.refreshToken);
                 app.getSession().save(response.user.id);
+                app.getSession().saveUserRole(response.user.role);
                 // Tras un nuevo login se liberan las operaciones marcadas como NEEDS_AUTH.
                 app.runAsync(() -> {
+                    app.getSyncRepository().saveCurrentUser(response.user);
+                    app.getSyncRepository().savePasswordHash(response.user.email, password);
                     app.getSyncRepository().reenqueueAfterLogin(response.user.id);
                     app.scheduleSync();
                 });
@@ -124,9 +155,38 @@ public class LoginActivity extends AppCompatActivity {
 
             @Override
             public void onError(String message, int code) {
+                if (code == 0 || !NetworkUtils.isOnline(LoginActivity.this)) {
+                    attemptOfflineLogin(email, password);
+                    return;
+                }
                 setLoading(false);
-                passwordLayout.setError("Correo o contraseña incorrectos");
+                passwordLayout.setError(code == 401
+                        ? "Correo o contraseña incorrectos"
+                        : (message == null || message.trim().isEmpty()
+                            ? "No se pudo iniciar sesión" : message));
             }
+        });
+    }
+
+    /** Si el servidor no responde, valida contra la huella guardada en el dispositivo. */
+    private void attemptOfflineLogin(String email, String password) {
+        setLoading(true);
+        app.runAsync(() -> {
+            UserCache cached = app.getSyncRepository().findUserForLogin(email, password);
+            app.runOnMain(() -> {
+                setLoading(false);
+                if (cached == null) {
+                    passwordLayout.setError("Correo o contraseña incorrectos. Sin conexión "
+                            + "sólo puedes entrar con una cuenta usada antes en este dispositivo.");
+                    return;
+                }
+                app.getSession().clearTokens();
+                app.getSession().save(cached.id);
+                app.getSession().saveUserRole(cached.role);
+                UiUtils.toast(this, "Sesión iniciada con datos guardados");
+                startActivity(Router.dashboardIntent(this, cached.role));
+                finish();
+            });
         });
     }
 

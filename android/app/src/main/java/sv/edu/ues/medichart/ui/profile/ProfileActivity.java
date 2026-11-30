@@ -18,6 +18,7 @@ import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.ProfileUpdateRequest;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
+import sv.edu.ues.medichart.util.DateTimePickers;
 import sv.edu.ues.medichart.util.Role;
 import sv.edu.ues.medichart.util.Router;
 import sv.edu.ues.medichart.util.UiUtils;
@@ -70,7 +71,11 @@ public class ProfileActivity extends BaseAuthenticatedActivity {
         emailInput = addInfoCard("Correo electrónico", current.email,
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         phoneInput = addInfoCard("Teléfono", current.phone, InputType.TYPE_CLASS_PHONE);
-        birthInput = addInfoCard("Fecha de nacimiento", current.birthDate, InputType.TYPE_CLASS_DATETIME);
+        birthInput = addInfoCard("Fecha de nacimiento", current.birthDate, InputType.TYPE_CLASS_TEXT);
+        birthInput.setFocusable(false);
+        birthInput.setClickable(true);
+        birthInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        DateTimePickers.attachDate(this, birthInput);
         addressInput = addInfoCard("Dirección", current.address, InputType.TYPE_CLASS_TEXT);
         servicesInput = addInfoCard("Servicios", current.services, InputType.TYPE_CLASS_TEXT);
 
@@ -94,6 +99,7 @@ public class ProfileActivity extends BaseAuthenticatedActivity {
         ((TextView) card.findViewById(R.id.info_label)).setText(label);
         EditText valueInput = card.findViewById(R.id.info_value);
         valueInput.setInputType(inputType);
+        valueInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         valueInput.setHint("Sin datos");
         valueInput.setText(value == null ? "" : value);
         infoContainer.addView(card);

@@ -17,5 +17,6 @@ public class MedicalRecordDto {
     public String notes;
     public String diagnosis;
     public String prescription;
+    public long appointmentId;
     public long createdAt;
 }

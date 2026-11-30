@@ -161,7 +161,9 @@
                         android:id="@+id/input_date"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:inputType="date"
+                        android:focusable="false"
+                        android:clickable="true"
+                        android:importantForAutofill="no"
                         android:maxLines="1"
                         android:textColor="@color/on_surface"
                         android:textSize="14sp" />
@@ -179,7 +181,9 @@
                         android:id="@+id/input_time"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:inputType="time"
+                        android:focusable="false"
+                        android:clickable="true"
+                        android:importantForAutofill="no"
                         android:maxLines="1"
                         android:textColor="@color/on_surface"
                         android:textSize="14sp" />

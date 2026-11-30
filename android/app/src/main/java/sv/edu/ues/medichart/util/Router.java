@@ -16,6 +16,7 @@ import sv.edu.ues.medichart.ui.doctor.DoctorDashboardActivity;
 import sv.edu.ues.medichart.ui.doctor.ScheduleActivity;
 import sv.edu.ues.medichart.ui.history.HistorialMedicoActivity;
 import sv.edu.ues.medichart.ui.history.MedicalRecordFormActivity;
+import sv.edu.ues.medichart.ui.lab.CrearOrdenLabActivity;
 import sv.edu.ues.medichart.ui.lab.LabDashboardActivity;
 import sv.edu.ues.medichart.ui.lab.LabOrderDetailActivity;
 import sv.edu.ues.medichart.ui.lab.LabOrdersActivity;
@@ -33,6 +34,7 @@ public final class Router {
     public static final String EXTRA_NAV_ID = "extra_nav_id";
     public static final String EXTRA_PATIENT_ID = "extra_patient_id";
     public static final String EXTRA_PATIENT_NAME = "extra_patient_name";
+    public static final String EXTRA_APPOINTMENT_ID = "extra_appointment_id";
     public static final String EXTRA_ALLOW_ALL_TYPES = "extra_allow_all_types";
     public static final String EXTRA_OPEN_FORM_DIRECTLY = "extra_open_form_directly";
     public static final String EXTRA_ORDER_ID = "extra_order_id";
@@ -100,10 +102,18 @@ public final class Router {
 
     public static void openMedicalRecordForm(Activity activity, long patientId,
                                              String patientName, boolean allowAllTypes) {
+        openMedicalRecordForm(activity, patientId, patientName, allowAllTypes, 0L);
+    }
+
+    /** Abre el formulario con la cita que originó la visita o el triaje. */
+    public static void openMedicalRecordForm(Activity activity, long patientId,
+                                             String patientName, boolean allowAllTypes,
+                                             long appointmentId) {
         Intent intent = new Intent(activity, MedicalRecordFormActivity.class);
         intent.putExtra(EXTRA_PATIENT_ID, patientId);
         intent.putExtra(EXTRA_PATIENT_NAME, patientName);
         intent.putExtra(EXTRA_ALLOW_ALL_TYPES, allowAllTypes);
+        intent.putExtra(EXTRA_APPOINTMENT_ID, appointmentId);
         activity.startActivity(intent);
     }
 
@@ -116,6 +126,10 @@ public final class Router {
         intent.putExtra(EXTRA_NAV_ID, navItemId);
         intent.putExtra(EXTRA_ORDER_STATUS_FILTER, statusFilter);
         activity.startActivity(intent);
+    }
+
+    public static void openCreateLabOrder(Activity activity) {
+        activity.startActivity(new Intent(activity, CrearOrdenLabActivity.class));
     }
 
     public static void openLabOrderDetail(Activity activity, LabOrderDto order) {

@@ -16,13 +16,17 @@ import java.util.function.Consumer;
 
 import sv.edu.ues.medichart.R;
 import sv.edu.ues.medichart.data.local.entity.AppointmentCache;
+import sv.edu.ues.medichart.data.local.entity.ScheduleCache;
+import sv.edu.ues.medichart.data.local.entity.UserCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleDto;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.data.remote.dto.UserSummaryDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
+import sv.edu.ues.medichart.util.DateTimePickers;
 import sv.edu.ues.medichart.util.Formats;
+import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.Role;
 import sv.edu.ues.medichart.util.Statuses;
 import sv.edu.ues.medichart.util.UiUtils;
@@ -57,6 +61,8 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
 
         dateInput = findViewById(R.id.input_date);
         timeInput = findViewById(R.id.input_time);
+        DateTimePickers.attachDate(this, dateInput);
+        DateTimePickers.attachTime(this, timeInput);
         reasonInput = findViewById(R.id.input_reason);
         placeInput = findViewById(R.id.input_place);
         scheduleContainer = findViewById(R.id.schedule_container);
@@ -82,6 +88,8 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
             return;
         }
         if (role == Role.PACIENTE) {
+            patientId = current.id;
+            patientName = value(current.fullName);
             ((TextView) findViewById(R.id.search_hint)).setText("Paso 1: elige al doctor");
             selectionLabel.setText("Paciente: tú mismo");
             selectionLabel.setVisibility(View.VISIBLE);
@@ -94,13 +102,20 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
 
         staffId = current.id;
         if (role == Role.DOCTOR) {
-            patientId = current.id;
-            patientName = value(current.fullName);
+            // El doctor agenda a un paciente; él queda fijo como personal que atiende.
+            patientId = 0L;
             doctorId = current.id;
-            doctorName = patientName;
-            findViewById(R.id.search_card).setVisibility(View.GONE);
-            selectionLabel.setText("Paciente: tú mismo · Doctor: tú");
+            doctorName = value(current.fullName);
+            ((TextView) findViewById(R.id.search_hint)).setText("Paso 1: elige al paciente");
+            findViewById(R.id.btn_search).setOnClickListener(v -> {
+                String query = text((EditText) findViewById(R.id.input_search));
+                search(query, false, this::selectPatient);
+            });
+            findViewById(R.id.doctor_search_card).setVisibility(View.GONE);
+            selectionLabel.setText("Doctor: tú · Paciente: sin seleccionar");
             selectionLabel.setVisibility(View.VISIBLE);
+            doctorSelectionLabel.setText("Doctor: tú");
+            doctorSelectionLabel.setVisibility(View.VISIBLE);
             return;
         }
 
@@ -120,11 +135,27 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         LinearLayout container = (doctors && role == Role.ENFERMERO)
                 ? findViewById(R.id.doctor_results)
                 : findViewById(R.id.search_results);
+        String category = doctors ? "DOCTOR" : "PATIENT";
+
+        // 1) Resultado local inmediato; funciona también sin conexión.
+        app.runAsync(() -> {
+            List<UserCache> cached = app.getSyncRepository().searchUsers(query, category);
+            app.runOnMain(() -> renderCachedUsers(container, cached, onSelect));
+        });
+
+        if (!NetworkUtils.isOnline(this)) {
+            refreshSyncBanner();
+            return;
+        }
         AppRepository.RepoCallback<List<UserSummaryDto>> callback =
                 new AppRepository.RepoCallback<List<UserSummaryDto>>() {
                     @Override
                     public void onSuccess(List<UserSummaryDto> data) {
-                        renderUsers(container, data != null ? data : Collections.emptyList(), onSelect);
+                        List<UserSummaryDto> found = data != null ? data : Collections.emptyList();
+                        app.runAsync(() -> {
+                            app.getSyncRepository().replaceUserCatalog(category, found);
+                            app.runOnMain(() -> renderUsers(container, found, onSelect));
+                        });
                     }
 
                     @Override
@@ -137,6 +168,26 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         } else {
             app.getRepository().patients(query, callback);
         }
+    }
+
+    private void renderCachedUsers(LinearLayout container, List<UserCache> users,
+                                   Consumer<UserSummaryDto> onSelect) {
+        List<UserSummaryDto> converted = new java.util.ArrayList<>();
+        for (UserCache row : users != null ? users : Collections.<UserCache>emptyList()) {
+            UserSummaryDto dto = new UserSummaryDto();
+            dto.id = row.id;
+            dto.fullName = row.fullName;
+            dto.email = row.email;
+            dto.phone = row.phone;
+            dto.code = row.code;
+            dto.role = row.role;
+            dto.specialty = row.specialty;
+            dto.institution = row.institution;
+            dto.address = row.address;
+            dto.services = row.services;
+            converted.add(dto);
+        }
+        renderUsers(container, converted, onSelect);
     }
 
     private void renderUsers(LinearLayout container, List<UserSummaryDto> users,
@@ -176,25 +227,29 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
     private void selectPatient(UserSummaryDto patient) {
         patientId = patient.id;
         patientName = value(patient.fullName);
-        selectionLabel.setText("Paciente seleccionado: " + patientName);
+        selectionLabel.setText(role == Role.DOCTOR
+                ? "Paciente seleccionado: " + patientName + " · Doctor: tú"
+                : "Paciente seleccionado: " + patientName);
         selectionLabel.setVisibility(View.VISIBLE);
         ((LinearLayout) findViewById(R.id.search_results)).removeAllViews();
-        findViewById(R.id.doctor_search_card).setVisibility(View.VISIBLE);
+        if (role == Role.ENFERMERO) {
+            findViewById(R.id.doctor_search_card).setVisibility(View.VISIBLE);
+        }
     }
 
     private void selectDoctor(UserSummaryDto doctor) {
         doctorId = doctor.id;
         doctorName = value(doctor.fullName);
+        staffId = doctor.id;
+        selectionLabel.setText("Doctor seleccionado: " + doctorName);
+        selectionLabel.setVisibility(View.VISIBLE);
         if (role == Role.PACIENTE) {
-            staffId = doctor.id;
             ((LinearLayout) findViewById(R.id.search_results)).removeAllViews();
-            doctorSelectionLabel.setText("Doctor seleccionado: " + doctorName);
-            doctorSelectionLabel.setVisibility(View.VISIBLE);
         } else {
             ((LinearLayout) findViewById(R.id.doctor_results)).removeAllViews();
-            doctorSelectionLabel.setText("Doctor seleccionado: " + doctorName);
-            doctorSelectionLabel.setVisibility(View.VISIBLE);
         }
+        doctorSelectionLabel.setText("Doctor seleccionado: " + doctorName);
+        doctorSelectionLabel.setVisibility(View.VISIBLE);
         scheduleContainer.removeAllViews();
     }
 
@@ -203,11 +258,24 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
             UiUtils.toast(this, "Selecciona un doctor primero");
             return;
         }
+        app.runAsync(() -> {
+            List<ScheduleCache> cached = app.getSyncRepository().readSchedules(doctorId);
+            app.runOnMain(() -> renderSlots(toDtos(cached)));
+        });
+        if (!NetworkUtils.isOnline(this)) {
+            refreshSyncBanner();
+            return;
+        }
         app.getRepository().schedules(doctorId,
                 new AppRepository.RepoCallback<List<ScheduleDto>>() {
                     @Override
                     public void onSuccess(List<ScheduleDto> data) {
-                        renderSlots(data != null ? data : Collections.emptyList());
+                        List<ScheduleDto> fresh = data != null ? data : Collections.emptyList();
+                        app.runAsync(() -> {
+                            app.getSyncRepository().replaceScheduleCache(doctorId, fresh);
+                            List<ScheduleCache> cached = app.getSyncRepository().readSchedules(doctorId);
+                            app.runOnMain(() -> renderSlots(toDtos(cached)));
+                        });
                     }
 
                     @Override
@@ -215,6 +283,25 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
                         handleApiError(message, code);
                     }
                 });
+    }
+
+    private List<ScheduleDto> toDtos(List<ScheduleCache> rows) {
+        List<ScheduleDto> result = new java.util.ArrayList<>();
+        if (rows == null) {
+            return result;
+        }
+        for (ScheduleCache row : rows) {
+            ScheduleDto dto = new ScheduleDto();
+            dto.id = row.id;
+            dto.doctorId = row.doctorId;
+            dto.doctorName = row.doctorName;
+            dto.startAt = row.startAt;
+            dto.endAt = row.endAt;
+            dto.status = row.status;
+            dto.updatedAt = row.updatedAt;
+            result.add(dto);
+        }
+        return result;
     }
 
     private void renderSlots(List<ScheduleDto> slots) {

@@ -16,7 +16,8 @@ import lombok.Data;
 @Table(name = "medichart_lab_orders", indexes = {
         @Index(name = "idx_lab_patient_time", columnList = "patient_id, created_at"),
         @Index(name = "idx_lab_doctor", columnList = "ordered_by_id"),
-        @Index(name = "idx_lab_status", columnList = "status")
+        @Index(name = "idx_lab_status", columnList = "status"),
+        @Index(name = "uk_lab_order_client_op", columnList = "client_op_id", unique = true)
 })
 public class LabOrder {
 
@@ -54,6 +55,10 @@ public class LabOrder {
     /** Epoch millis, used for optimistic concurrency on authorize/result. */
     @Column(name = "updated_at", nullable = false)
     private long updatedAt;
+
+    /** Clave de idempotencia para reintentos seguros desde la app offline. */
+    @Column(name = "client_op_id", length = 64, unique = true)
+    private String clientOpId;
 
     @PrePersist
     private void onCreate() {

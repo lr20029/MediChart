@@ -25,12 +25,18 @@ public interface ScheduleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void insertAll(List<ScheduleCache> rows);
 
-    @Query("DELETE FROM schedule_cache WHERE id > 0")
-    void deleteSynced();
+    @Query("DELETE FROM schedule_cache WHERE id > 0 "
+            + "AND (:doctorId IS NULL OR doctorId = :doctorId)")
+    void deleteSynced(Long doctorId);
 
     @Query("DELETE FROM schedule_cache WHERE id = :id")
     void deleteById(long id);
 
     @Query("SELECT MIN(id) FROM schedule_cache WHERE id < 0")
     Long minLocalId();
+
+    default void replaceSynced(Long doctorId, List<ScheduleCache> rows) {
+        deleteSynced(doctorId);
+        insertAll(rows);
+    }
 }

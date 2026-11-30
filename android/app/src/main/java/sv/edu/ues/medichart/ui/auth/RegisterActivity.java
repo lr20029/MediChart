@@ -155,6 +155,12 @@ public class RegisterActivity extends AppCompatActivity {
                 }
                 app.getSession().saveTokens(response.token, response.refreshToken);
                 app.getSession().save(response.user.id);
+                app.getSession().saveUserRole(response.user.role);
+                app.runAsync(() -> {
+                    app.getSyncRepository().saveCurrentUser(response.user);
+                    app.getSyncRepository().savePasswordHash(response.user.email, request.password);
+                    app.scheduleSync();
+                });
                 UiUtils.toast(RegisterActivity.this, "Cuenta creada correctamente");
                 startActivity(Router.dashboardIntent(RegisterActivity.this, response.user.role));
                 finish();

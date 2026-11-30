@@ -22,6 +22,7 @@ public class SyncOperation {
     public static final String ACTION_CANCEL = "CANCEL";
     public static final String ACTION_AUTHORIZE = "AUTHORIZE";
     public static final String ACTION_RESULT = "RESULT";
+    public static final String ACTION_RESULTS = "RESULTS";
     public static final String ACTION_UPDATE = "UPDATE";
 
     public static final String STATUS_PENDING = "PENDING";

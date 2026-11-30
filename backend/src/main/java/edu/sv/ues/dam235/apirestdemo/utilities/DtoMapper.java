@@ -3,6 +3,7 @@ package edu.sv.ues.dam235.apirestdemo.utilities;
 import edu.sv.ues.dam235.apirestdemo.dtos.AgendaSlotDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.LabOrderDTO;
+import edu.sv.ues.dam235.apirestdemo.dtos.LabResultItemDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.MedicalRecordDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.NextAppointmentDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.ScheduleDTO;
@@ -10,20 +11,26 @@ import edu.sv.ues.dam235.apirestdemo.dtos.UserDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.UserSummaryDTO;
 import edu.sv.ues.dam235.apirestdemo.entities.Appointment;
 import edu.sv.ues.dam235.apirestdemo.entities.LabOrder;
+import edu.sv.ues.dam235.apirestdemo.entities.LabResult;
 import edu.sv.ues.dam235.apirestdemo.entities.MedicalRecord;
 import edu.sv.ues.dam235.apirestdemo.entities.ScheduleSlot;
 import edu.sv.ues.dam235.apirestdemo.entities.User;
+import edu.sv.ues.dam235.apirestdemo.repositories.LabResultRepository;
 import edu.sv.ues.dam235.apirestdemo.repositories.UserRepository;
 import org.springframework.stereotype.Component;
+
+import java.util.List;
 
 /** Central place for entity -&gt; DTO conversion. Never copies the password. */
 @Component
 public class DtoMapper {
 
     private final UserRepository userRepository;
+    private final LabResultRepository labResultRepository;
 
-    public DtoMapper(UserRepository userRepository) {
+    public DtoMapper(UserRepository userRepository, LabResultRepository labResultRepository) {
         this.userRepository = userRepository;
+        this.labResultRepository = labResultRepository;
     }
 
     public UserDTO toUserDto(User user) {
@@ -70,6 +77,7 @@ public class DtoMapper {
     public AgendaSlotDTO toAgendaSlotDto(Appointment appointment) {
         return new AgendaSlotDTO(
                 appointment.getId(),
+                appointment.getPatientId(),
                 appointment.getScheduledAt(),
                 displayName(appointment.getPatientId(), "Paciente"),
                 appointment.getReason(),
@@ -121,8 +129,22 @@ public class DtoMapper {
                 order.isAuthorized(),
                 order.getPatientId(),
                 order.getOrderedById(),
-                order.getUpdatedAt()
+                order.getUpdatedAt(),
+                toResultItems(order.getId())
         );
+    }
+
+    private List<LabResultItemDTO> toResultItems(Integer orderId) {
+        if (orderId == null) {
+            return List.of();
+        }
+        return labResultRepository.findByOrderIdOrderByIdAsc(orderId).stream()
+                .map(this::toResultItemDto)
+                .toList();
+    }
+
+    private LabResultItemDTO toResultItemDto(LabResult result) {
+        return new LabResultItemDTO(result.getKey(), result.getValue());
     }
 
     public MedicalRecordDTO toMedicalRecordDto(MedicalRecord record) {
@@ -132,6 +154,7 @@ public class DtoMapper {
                 displayName(record.getPatientId(), "Paciente"),
                 record.getCreatedById(),
                 displayName(record.getCreatedById(), "Personal MediChart"),
+                record.getAppointmentId(),
                 record.getType(),
                 record.getTitle(),
                 record.getDescription(),

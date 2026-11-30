@@ -5,6 +5,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface LabOrderRepository extends JpaRepository<LabOrder, Integer> {
 
@@ -46,4 +47,6 @@ public interface LabOrderRepository extends JpaRepository<LabOrder, Integer> {
             Integer patientId, Integer orderedById, Pageable pageable);
 
     List<LabOrder> findByAuthorizedTrueOrderByCreatedAtDesc(Pageable pageable);
+
+    Optional<LabOrder> findByClientOpId(String clientOpId);
 }

@@ -18,20 +18,25 @@ import sv.edu.ues.medichart.data.local.entity.LabOrderCache;
 import sv.edu.ues.medichart.data.local.entity.MedicalRecordCache;
 import sv.edu.ues.medichart.data.local.entity.ScheduleCache;
 import sv.edu.ues.medichart.data.local.entity.SyncOperation;
+import sv.edu.ues.medichart.data.local.entity.UserCache;
 import sv.edu.ues.medichart.data.remote.ApiClient;
 import sv.edu.ues.medichart.data.remote.ApiService;
 import sv.edu.ues.medichart.data.remote.dto.ApiError;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
 import sv.edu.ues.medichart.data.remote.dto.LabAuthorizeRequest;
+import sv.edu.ues.medichart.data.remote.dto.LabOrderCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
 import sv.edu.ues.medichart.data.remote.dto.LabResultRequest;
+import sv.edu.ues.medichart.data.remote.dto.LabResultsRequest;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordDto;
 import sv.edu.ues.medichart.data.remote.dto.ProfileUpdateRequest;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleDto;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
+import sv.edu.ues.medichart.data.remote.dto.UserSummaryDto;
+import sv.edu.ues.medichart.util.LocalAuth;
 import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.SessionManager;
 
@@ -78,6 +83,104 @@ public class SyncRepository {
         return rows != null ? rows : new ArrayList<>();
     }
 
+    public List<UserCache> readUsers(String category) {
+        List<UserCache> rows = database.userDao().list(category);
+        return rows != null ? rows : new ArrayList<>();
+    }
+
+    public List<UserCache> searchUsers(String query, String category) {
+        List<UserCache> rows = database.userDao().search(query, category);
+        return rows != null ? rows : new ArrayList<>();
+    }
+
+    public UserCache readUser(long id) {
+        return database.userDao().findById(id);
+    }
+
+    /** Guarda la huella de la contraseña para permitir el inicio de sesión sin red. */
+    public void savePasswordHash(String email, String password) {
+        if (email == null || email.trim().isEmpty() || password == null) {
+            return;
+        }
+        UserCache row = database.userDao().findByEmail(email.trim());
+        if (row == null) {
+            row = database.userDao().findById(session.getUserId());
+        }
+        if (row == null) {
+            return;
+        }
+        row.passwordHash = LocalAuth.hash(row.email == null ? email : row.email, password);
+        database.userDao().insert(row);
+    }
+
+    /** Busca un usuario guardado cuya huella coincida con la contraseña escrita. */
+    public UserCache findUserForLogin(String email, String password) {
+        if (email == null || email.trim().isEmpty()) {
+            return null;
+        }
+        UserCache row = database.userDao().findByEmail(email.trim());
+        if (row == null || !LocalAuth.matches(row.passwordHash, email, password)) {
+            return null;
+        }
+        return row;
+    }
+
+    /** Convierte la copia local al DTO usado por las pantallas. */
+    public static UserDto toDto(UserCache row) {
+        if (row == null) {
+            return null;
+        }
+        UserDto dto = new UserDto();
+        dto.id = row.id;
+        dto.fullName = row.fullName;
+        dto.email = row.email;
+        dto.phone = row.phone;
+        dto.sex = row.sex;
+        dto.birthDate = row.birthDate;
+        dto.code = row.code;
+        dto.bloodType = row.bloodType;
+        dto.specialty = row.specialty;
+        dto.institution = row.institution;
+        dto.role = row.role;
+        dto.active = row.active;
+        dto.address = row.address;
+        dto.services = row.services;
+        return dto;
+    }
+
+    /** Guarda el usuario de la sesión bajo la categoría SELF. */
+    public void saveCurrentUser(UserDto user) {
+        if (user == null || user.id <= 0L) {
+            return;
+        }
+        UserCache previous = user.email == null ? null : database.userDao().findByEmail(user.email);
+        String passwordHash = previous == null ? null : previous.passwordHash;
+        UserCache row = toCache(user);
+        row.category = "SELF";
+        row.passwordHash = passwordHash;
+        database.userDao().deleteCategory("SELF");
+        database.userDao().insert(row);
+    }
+
+    /** Guarda un catálogo (doctors, patients, labs) sustituyendo solo esa categoría. */
+    public void replaceUserCatalog(String category, List<UserSummaryDto> users) {
+        if (category == null) {
+            return;
+        }
+        database.userDao().deleteCategory(category);
+        List<UserCache> rows = new ArrayList<>();
+        if (users != null) {
+            for (UserSummaryDto user : users) {
+                if (user != null && user.id > 0L) {
+                    rows.add(toCache(user, category));
+                }
+            }
+        }
+        if (!rows.isEmpty()) {
+            database.userDao().insertAll(rows);
+        }
+    }
+
     public void replaceAppointmentCache(List<AppointmentDto> rows, Long patientId, Long staffId,
                                          long from, long to) {
         List<AppointmentCache> cached = new ArrayList<>();
@@ -89,8 +192,7 @@ public class SyncRepository {
             }
         }
         // Solo se sustituyen las filas del servidor; las pendientes (id < 0) se conservan.
-        database.appointmentDao().deleteSynced();
-        database.appointmentDao().insertAll(cached);
+        database.appointmentDao().replaceSynced(cached, patientId, staffId, from, to);
         touchSync();
     }
 
@@ -117,8 +219,7 @@ public class SyncRepository {
                 }
             }
         }
-        database.scheduleDao().deleteSynced();
-        database.scheduleDao().insertAll(cached);
+        database.scheduleDao().replaceSynced(doctorId, cached);
         touchSync();
     }
 
@@ -201,6 +302,21 @@ public class SyncRepository {
         return database.syncOperationDao().insert(op);
     }
 
+    public long enqueueLabOrderCreate(long userId, LabOrderCreateRequest request, long localId) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_LAB_ORDER,
+                SyncOperation.ACTION_CREATE, localId, 0L, request);
+        return database.syncOperationDao().insert(op);
+    }
+
+    /** Resultados clave-valor: dejan la orden en MUESTRA_RECIBIDA en el servidor. */
+    public long enqueueLabResults(long userId, long orderId,
+                                  LabResultsRequest request, long expectedVersion) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_LAB_ORDER,
+                SyncOperation.ACTION_RESULTS, orderId, expectedVersion, request);
+        op.serverId = orderId;
+        return database.syncOperationDao().insert(op);
+    }
+
     public long enqueueProfileUpdate(long userId, ProfileUpdateRequest request) {
         SyncOperation op = newOperation(userId, SyncOperation.ENTITY_PROFILE,
                 SyncOperation.ACTION_UPDATE, userId, 0L, request);
@@ -219,6 +335,11 @@ public class SyncRepository {
 
     public long nextLocalScheduleId() {
         Long min = database.scheduleDao().minLocalId();
+        return min == null ? -1L : min - 1L;
+    }
+
+    public long nextLocalLabOrderId() {
+        Long min = database.labOrderDao().minLocalId();
         return min == null ? -1L : min - 1L;
     }
 
@@ -328,7 +449,8 @@ public class SyncRepository {
             action = "cancelación";
         } else if (SyncOperation.ACTION_AUTHORIZE.equals(op.action)) {
             action = "autorización";
-        } else if (SyncOperation.ACTION_RESULT.equals(op.action)) {
+        } else if (SyncOperation.ACTION_RESULT.equals(op.action)
+                || SyncOperation.ACTION_RESULTS.equals(op.action)) {
             action = "resultado";
         } else if (SyncOperation.ACTION_UPDATE.equals(op.action)) {
             action = "actualización";
@@ -401,6 +523,8 @@ public class SyncRepository {
         String key = SyncOperation.ENTITY_APPOINTMENT.equals(op.entity)
                 || SyncOperation.ENTITY_MEDICAL_RECORD.equals(op.entity)
                 || SyncOperation.ENTITY_SCHEDULE.equals(op.entity)
+                || (SyncOperation.ENTITY_LAB_ORDER.equals(op.entity)
+                    && SyncOperation.ACTION_CREATE.equals(op.action))
                 ? op.clientOpId : null;
 
         if (SyncOperation.ENTITY_APPOINTMENT.equals(op.entity)) {
@@ -445,12 +569,19 @@ public class SyncRepository {
         if (SyncOperation.ENTITY_LAB_ORDER.equals(op.entity)) {
             Long version = op.expectedVersion > 0L ? op.expectedVersion : null;
             Response<LabOrderDto> response;
-            if (SyncOperation.ACTION_AUTHORIZE.equals(op.action)) {
+            if (SyncOperation.ACTION_CREATE.equals(op.action)) {
+                LabOrderCreateRequest request =
+                        gson.fromJson(op.payloadJson, LabOrderCreateRequest.class);
+                response = api.createLabOrder(request, key).execute();
+            } else if (SyncOperation.ACTION_AUTHORIZE.equals(op.action)) {
                 LabAuthorizeRequest request = gson.fromJson(op.payloadJson, LabAuthorizeRequest.class);
                 response = api.authorizeLab(targetId(op), request, version).execute();
             } else if (SyncOperation.ACTION_RESULT.equals(op.action)) {
                 LabResultRequest request = gson.fromJson(op.payloadJson, LabResultRequest.class);
                 response = api.saveResult(targetId(op), request, version).execute();
+            } else if (SyncOperation.ACTION_RESULTS.equals(op.action)) {
+                LabResultsRequest request = gson.fromJson(op.payloadJson, LabResultsRequest.class);
+                response = api.saveLabResults(targetId(op), request, version).execute();
             } else {
                 dao.markFailure(op.id, SyncOperation.STATUS_REJECTED, op.attempts + 1,
                         "Operación de laboratorio no reconocida");
@@ -515,6 +646,9 @@ public class SyncRepository {
             }
             if (body instanceof LabOrderDto) {
                 LabOrderDto dto = (LabOrderDto) body;
+                if (op.localId < 0L) {
+                    database.labOrderDao().deleteById(op.localId);
+                }
                 database.labOrderDao().insert(toCache(dto));
                 dao.markSynced(op.id, dto.id);
                 return true;
@@ -655,6 +789,7 @@ public class SyncRepository {
         row.notes = dto.notes;
         row.diagnosis = dto.diagnosis;
         row.prescription = dto.prescription;
+        row.appointmentId = dto.appointmentId;
         row.createdAt = dto.createdAt;
         row.cachedAt = System.currentTimeMillis();
         return row;
@@ -673,6 +808,43 @@ public class SyncRepository {
         return row;
     }
 
+    private static UserCache toCache(UserDto dto) {
+        UserCache row = new UserCache();
+        row.id = dto.id;
+        row.fullName = dto.fullName;
+        row.email = dto.email;
+        row.phone = dto.phone;
+        row.sex = dto.sex;
+        row.birthDate = dto.birthDate;
+        row.code = dto.code;
+        row.bloodType = dto.bloodType;
+        row.specialty = dto.specialty;
+        row.institution = dto.institution;
+        row.role = dto.role;
+        row.active = dto.active;
+        row.address = dto.address;
+        row.services = dto.services;
+        row.cachedAt = System.currentTimeMillis();
+        return row;
+    }
+
+    private static UserCache toCache(UserSummaryDto dto, String category) {
+        UserCache row = new UserCache();
+        row.id = dto.id;
+        row.fullName = dto.fullName;
+        row.email = dto.email;
+        row.phone = dto.phone;
+        row.code = dto.code;
+        row.role = dto.role;
+        row.specialty = dto.specialty;
+        row.institution = dto.institution;
+        row.address = dto.address;
+        row.services = dto.services;
+        row.category = category;
+        row.cachedAt = System.currentTimeMillis();
+        return row;
+    }
+
     private static LabOrderCache toCache(LabOrderDto dto) {
         LabOrderCache row = new LabOrderCache();
         row.id = dto.id;
@@ -687,6 +859,8 @@ public class SyncRepository {
         row.createdAt = dto.createdAt;
         row.authorized = dto.authorized;
         row.updatedAt = dto.updatedAt;
+        row.resultsJson = dto.results == null || dto.results.isEmpty()
+                ? null : new Gson().toJson(dto.results);
         row.cachedAt = System.currentTimeMillis();
         return row;
     }

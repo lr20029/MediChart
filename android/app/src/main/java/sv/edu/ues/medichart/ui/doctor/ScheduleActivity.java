@@ -21,6 +21,7 @@ import sv.edu.ues.medichart.data.remote.dto.ScheduleCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleDto;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
+import sv.edu.ues.medichart.util.DateTimePickers;
 import sv.edu.ues.medichart.util.Formats;
 import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.Role;
@@ -50,6 +51,9 @@ public class ScheduleActivity extends BaseAuthenticatedActivity {
         dateInput = findViewById(R.id.input_date);
         startInput = findViewById(R.id.input_start);
         endInput = findViewById(R.id.input_end);
+        DateTimePickers.attachDate(this, dateInput);
+        DateTimePickers.attachTime(this, startInput);
+        DateTimePickers.attachTime(this, endInput);
         createButton = findViewById(R.id.btn_create);
         createButton.setOnClickListener(v -> createSlot());
 

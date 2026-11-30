@@ -60,6 +60,8 @@ public class DoctorDashboardActivity extends BaseAuthenticatedActivity {
                 () -> Router.openHistorial(this, R.id.nav_patients));
         addQuickAction(actions, R.drawable.ic_clipboard, "Consulta",
                 () -> Router.openHistorial(this, R.id.nav_patients));
+        addQuickAction(actions, R.drawable.ic_science, "Solicitar examen",
+                () -> Router.openCreateLabOrder(this));
     }
 
     private void loadSummary(UserDto current) {

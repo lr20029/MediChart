@@ -6,22 +6,27 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
 import androidx.room.Room;
 import androidx.work.Constraints;
 import androidx.work.Data;
+import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.ExistingWorkPolicy;
 import androidx.work.NetworkType;
 import androidx.work.OneTimeWorkRequest;
+import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
 import com.google.gson.Gson;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
 import sv.edu.ues.medichart.data.local.AppDatabase;
 import sv.edu.ues.medichart.data.remote.ApiClient;
+import sv.edu.ues.medichart.data.remote.ApiService;
 import sv.edu.ues.medichart.data.remote.AppRepository;
+import sv.edu.ues.medichart.data.sync.DownloadWorker;
 import sv.edu.ues.medichart.data.sync.SyncRepository;
 import sv.edu.ues.medichart.data.sync.SyncWorker;
 import sv.edu.ues.medichart.util.SessionManager;
@@ -47,7 +52,8 @@ public class MediChartApp extends Application {
         session = new SessionManager(this);
         repository = new AppRepository(this);
         database = Room.databaseBuilder(this, AppDatabase.class, "medichart.db")
-                .addMigrations(AppDatabase.MIGRATION_1_2)
+                .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3,
+                        AppDatabase.MIGRATION_3_4)
                 .build();
         syncRepository = new SyncRepository(this, database);
     }
@@ -64,6 +70,10 @@ public class MediChartApp extends Application {
         return repository;
     }
 
+    public ApiService getApiService() {
+        return ApiClient.getInstance(this);
+    }
+
     public AppDatabase getDatabase() {
         return database;
     }
@@ -72,23 +82,41 @@ public class MediChartApp extends Application {
         return syncRepository;
     }
 
-    /** Programa el envío de la cola local; WorkManager espera a que haya red. */
+    /** Programa envío y descarga automáticos; WorkManager espera a que haya red. */
     public void scheduleSync() {
         long userId = session.getUserId();
-        if (userId <= 0L) {
+        // Una sesión válida sin token es una sesión offline: los cambios se
+        // conservan en la cola hasta que la persona vuelva a iniciar sesión.
+        if (userId <= 0L || !session.hasToken()) {
             return;
         }
         Constraints constraints = new Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build();
         Data input = new Data.Builder().putLong(SyncWorker.KEY_USER_ID, userId).build();
-        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(SyncWorker.class)
+
+        OneTimeWorkRequest upload = new OneTimeWorkRequest.Builder(SyncWorker.class)
+                .setConstraints(constraints)
+                .setInputData(input)
+                .build();
+        OneTimeWorkRequest download = new OneTimeWorkRequest.Builder(DownloadWorker.class)
                 .setConstraints(constraints)
                 .setInputData(input)
                 .build();
         WorkManager.getInstance(this)
-                .beginUniqueWork("medichart-sync-" + userId, ExistingWorkPolicy.KEEP, request)
+                .beginUniqueWork("medichart-sync-" + userId, ExistingWorkPolicy.KEEP, upload)
+                .then(download)
                 .enqueue();
+
+        PeriodicWorkRequest periodic = new PeriodicWorkRequest.Builder(
+                DownloadWorker.class, 15, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .setInputData(input)
+                .build();
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+                "medichart-download-" + userId,
+                ExistingPeriodicWorkPolicy.KEEP,
+                periodic);
     }
 
     /** Ejecuta una tarea genérica fuera del hilo principal. */

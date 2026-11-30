@@ -35,6 +35,22 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
+                android:text="Cita asociada (opcional)"
+                android:textColor="@color/on_surface_variant"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinner_appointment"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_card"
+                android:spinnerMode="dropdown" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
                 android:text="Tipo de registro"
                 android:textColor="@color/on_surface_variant"
                 android:textSize="12sp" />

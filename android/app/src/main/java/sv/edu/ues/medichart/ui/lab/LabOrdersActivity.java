@@ -8,7 +8,10 @@ import android.widget.TextView;
 import androidx.annotation.Nullable;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
 
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -17,6 +20,7 @@ import sv.edu.ues.medichart.R;
 import sv.edu.ues.medichart.data.local.entity.LabOrderCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
+import sv.edu.ues.medichart.data.remote.dto.LabResultItemDto;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.Formats;
@@ -91,6 +95,11 @@ public class LabOrdersActivity extends BaseAuthenticatedActivity {
             UiUtils.toast(this, "Las órdenes de laboratorio no están disponibles para tu rol");
             finish();
             return;
+        }
+        if (role == Role.DOCTOR) {
+            findViewById(R.id.btn_create_order).setVisibility(View.VISIBLE);
+            findViewById(R.id.btn_create_order).setOnClickListener(v ->
+                    Router.openCreateLabOrder(this));
         }
         int requestedNav = getIntent().getIntExtra(Router.EXTRA_NAV_ID, Router.NAV_NONE);
         int defaultNav = role == Role.PACIENTE ? R.id.nav_lab : R.id.nav_orders;
@@ -170,9 +179,23 @@ public class LabOrdersActivity extends BaseAuthenticatedActivity {
             dto.createdAt = row.createdAt;
             dto.authorized = row.authorized;
             dto.updatedAt = row.updatedAt;
+            dto.results = parseResults(row.resultsJson);
             result.add(dto);
         }
         return result;
+    }
+
+    private List<LabResultItemDto> parseResults(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            return new ArrayList<>();
+        }
+        try {
+            Type type = new TypeToken<java.util.List<LabResultItemDto>>() { }.getType();
+            List<LabResultItemDto> items = new Gson().fromJson(json, type);
+            return items != null ? items : new ArrayList<>();
+        } catch (Exception ignored) {
+            return new ArrayList<>();
+        }
     }
 
     private void render(List<LabOrderDto> orders) {

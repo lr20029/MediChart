@@ -22,6 +22,8 @@ public class MedicalRecordCache {
     public String notes;
     public String diagnosis;
     public String prescription;
+    /** Cita a la que pertenece el registro (0 si no está asociado). */
+    public long appointmentId;
     public long createdAt;
     public long cachedAt;
 

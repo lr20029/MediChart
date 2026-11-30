@@ -8,6 +8,7 @@ public class SessionManager {
 
     private static final String PREFS_NAME = "medichart_session";
     private static final String KEY_USER_ID = "user_id";
+    private static final String KEY_USER_ROLE = "user_role";
     private static final String KEY_TOKEN = "jwt_token";
     private static final String KEY_REFRESH_TOKEN = "refresh_token";
     private static final String KEY_LAST_SYNC_AT = "last_sync_at";
@@ -23,12 +24,20 @@ public class SessionManager {
         return preferences.getLong(KEY_USER_ID, -1L);
     }
 
+    public String getUserRole() {
+        return preferences.getString(KEY_USER_ROLE, null);
+    }
+
     public String getToken() {
         return preferences.getString(KEY_TOKEN, null);
     }
 
     public String getRefreshToken() {
         return preferences.getString(KEY_REFRESH_TOKEN, null);
+    }
+
+    public boolean hasToken() {
+        return getToken() != null && !getToken().trim().isEmpty();
     }
 
     public long getLastSyncAt() {
@@ -41,6 +50,10 @@ public class SessionManager {
 
     public void save(long userId) {
         preferences.edit().putLong(KEY_USER_ID, userId).apply();
+    }
+
+    public void saveUserRole(String role) {
+        preferences.edit().putString(KEY_USER_ROLE, role).apply();
     }
 
     public void saveToken(String token) {
@@ -62,9 +75,18 @@ public class SessionManager {
         preferences.edit().putLong(KEY_LAST_SYNC_AT, timestamp).apply();
     }
 
+    /** Mantiene la identidad local pero fuerza un nuevo inicio de sesión en línea. */
+    public void clearTokens() {
+        preferences.edit()
+                .remove(KEY_TOKEN)
+                .remove(KEY_REFRESH_TOKEN)
+                .apply();
+    }
+
     public void clear() {
         preferences.edit()
                 .remove(KEY_USER_ID)
+                .remove(KEY_USER_ROLE)
                 .remove(KEY_TOKEN)
                 .remove(KEY_REFRESH_TOKEN)
                 .remove(KEY_LAST_SYNC_AT)

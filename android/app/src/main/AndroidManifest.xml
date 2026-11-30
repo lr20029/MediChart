@@ -94,6 +94,11 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.lab.CrearOrdenLabActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.sync.SyncStatusActivity"
             android:exported="false" />
 

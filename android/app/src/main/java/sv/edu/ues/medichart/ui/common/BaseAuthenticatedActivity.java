@@ -20,8 +20,10 @@ import java.util.function.Consumer;
 
 import sv.edu.ues.medichart.MediChartApp;
 import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.local.entity.UserCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
+import sv.edu.ues.medichart.data.sync.SyncRepository;
 import sv.edu.ues.medichart.ui.profile.ProfileActivity;
 import sv.edu.ues.medichart.util.NetworkUtils;
 import sv.edu.ues.medichart.util.Role;
@@ -121,28 +123,67 @@ public abstract class BaseAuthenticatedActivity extends AppCompatActivity {
         if (!hasSession()) {
             return;
         }
+        if (!session.hasToken() || !NetworkUtils.isOnline(this)) {
+            loadCachedUser(callback);
+            return;
+        }
         app.getRepository().me(new AppRepository.RepoCallback<UserDto>() {
             @Override
             public void onSuccess(UserDto loaded) {
                 if (loaded == null || loaded.id <= 0L) {
-                    redirectToLogin();
+                    loadCachedUser(callback);
                     return;
                 }
                 user = loaded;
+                session.saveUserRole(loaded.role);
+                app.runAsync(() -> app.getSyncRepository().saveCurrentUser(loaded));
                 callback.accept(loaded);
             }
 
             @Override
             public void onError(String message, int code) {
-                handleApiError(message, code);
+                if (code == 401 && !NetworkUtils.isOnline(BaseAuthenticatedActivity.this)) {
+                    loadCachedUser(callback);
+                } else {
+                    handleApiError(message, code);
+                }
             }
+        });
+    }
+
+    /** Sin red (o sin token) la pantalla se construye con el usuario guardado en Room. */
+    private void loadCachedUser(Consumer<UserDto> callback) {
+        app.runAsync(() -> {
+            UserCache row = app.getSyncRepository().readUser(userId);
+            UserDto cached = SyncRepository.toDto(row);
+            if (cached == null || cached.id <= 0L) {
+                String role = session.getUserRole();
+                if (role != null && !role.trim().isEmpty()) {
+                    cached = new UserDto();
+                    cached.id = userId;
+                    cached.role = role;
+                }
+            }
+            final UserDto result = cached;
+            app.runOnMain(() -> {
+                if (isFinishing() || result == null) {
+                    redirectToLogin();
+                    return;
+                }
+                user = result;
+                callback.accept(result);
+            });
         });
     }
 
     /** 401 cierra la sesión; cualquier otro error se muestra al usuario. */
     protected void handleApiError(String message, int code) {
         if (code == 401) {
-            redirectToLogin();
+            if (!NetworkUtils.isOnline(this) || !session.hasToken()) {
+                loadCachedUser(loaded -> { });
+            } else {
+                redirectToLogin();
+            }
             return;
         }
         UiUtils.toast(this, message);

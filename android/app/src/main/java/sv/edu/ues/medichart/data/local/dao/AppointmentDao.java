@@ -24,8 +24,11 @@ public abstract class AppointmentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     public abstract void insert(AppointmentCache row);
 
-    @Query("DELETE FROM appointment_cache WHERE id > 0")
-    public abstract void deleteSynced();
+    @Query("DELETE FROM appointment_cache WHERE id > 0 "
+            + "AND (:patientId IS NULL OR patientId = :patientId) "
+            + "AND (:staffId IS NULL OR staffId = :staffId) "
+            + "AND scheduledAt >= :from AND scheduledAt <= :to")
+    public abstract void deleteSynced(Long patientId, Long staffId, long from, long to);
 
     @Query("DELETE FROM appointment_cache WHERE id = :id")
     public abstract void deleteById(long id);
@@ -34,8 +37,9 @@ public abstract class AppointmentDao {
     public abstract Long minLocalId();
 
     @Transaction
-    public void replaceSynced(List<AppointmentCache> rows) {
-        deleteSynced();
+    public void replaceSynced(List<AppointmentCache> rows, Long patientId, Long staffId,
+                              long from, long to) {
+        deleteSynced(patientId, staffId, from, to);
         insertAll(rows);
     }
 }

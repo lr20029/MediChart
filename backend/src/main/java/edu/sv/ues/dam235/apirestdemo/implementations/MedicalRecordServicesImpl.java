@@ -2,7 +2,9 @@ package edu.sv.ues.dam235.apirestdemo.implementations;
 
 import edu.sv.ues.dam235.apirestdemo.dtos.MedicalRecordCreateDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.MedicalRecordDTO;
+import edu.sv.ues.dam235.apirestdemo.entities.Appointment;
 import edu.sv.ues.dam235.apirestdemo.entities.MedicalRecord;
+import edu.sv.ues.dam235.apirestdemo.repositories.AppointmentRepository;
 import edu.sv.ues.dam235.apirestdemo.repositories.MedicalRecordRepository;
 import edu.sv.ues.dam235.apirestdemo.services.MedicalRecordServices;
 import edu.sv.ues.dam235.apirestdemo.utilities.CurrentUser;
@@ -25,13 +27,16 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
             Set.of("VISITA", "DIAGNOSTICO", "RECETA", "VACUNA", "ANTECEDENTE");
 
     private final MedicalRecordRepository medicalRecordRepository;
+    private final AppointmentRepository appointmentRepository;
     private final DtoMapper dtoMapper;
     private final CurrentUser currentUser;
 
     public MedicalRecordServicesImpl(MedicalRecordRepository medicalRecordRepository,
+                                     AppointmentRepository appointmentRepository,
                                      DtoMapper dtoMapper,
                                      CurrentUser currentUser) {
         this.medicalRecordRepository = medicalRecordRepository;
+        this.appointmentRepository = appointmentRepository;
         this.dtoMapper = dtoMapper;
         this.currentUser = currentUser;
     }
@@ -96,6 +101,7 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
                     "No tienes permiso para crear registros médicos");
         }
         validateVitals(request);
+        validateAppointment(request.getAppointmentId(), request.getPatientId());
         if ("VISITA".equals(type) && isBlank(request.getDescription()) && isBlank(request.getSymptoms())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Escribe una descripción o los síntomas de la visita");
@@ -104,6 +110,7 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
         MedicalRecord record = new MedicalRecord();
         record.setPatientId(request.getPatientId());
         record.setCreatedById(creatorId);
+        record.setAppointmentId(request.getAppointmentId());
         record.setType(type);
         record.setTitle(request.getTitle());
         record.setDescription(request.getDescription());
@@ -126,6 +133,20 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
                 return dtoMapper.toMedicalRecordDto(replay.get());
             }
             throw e;
+        }
+    }
+
+    /** El registro clínico se asocia a una cita real del mismo paciente. */
+    private void validateAppointment(Integer appointmentId, Integer patientId) {
+        if (appointmentId == null) {
+            return;
+        }
+        Appointment appointment = appointmentRepository.findById(appointmentId).orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "La cita seleccionada no existe"));
+        if (!appointment.getPatientId().equals(patientId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "La cita seleccionada no pertenece al paciente");
         }
     }
 

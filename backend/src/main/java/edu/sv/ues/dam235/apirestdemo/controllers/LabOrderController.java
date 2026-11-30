@@ -1,8 +1,10 @@
 package edu.sv.ues.dam235.apirestdemo.controllers;
 
 import edu.sv.ues.dam235.apirestdemo.dtos.AuthorizeLabOrderDTO;
+import edu.sv.ues.dam235.apirestdemo.dtos.LabOrderCreateDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.LabOrderDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.LabResultDTO;
+import edu.sv.ues.dam235.apirestdemo.dtos.LabResultsDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.LabStatsDTO;
 import edu.sv.ues.dam235.apirestdemo.services.LabServices;
 import jakarta.validation.Valid;
@@ -10,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -57,6 +60,20 @@ public class LabOrderController {
         }
     }
 
+    @PostMapping
+    public ResponseEntity<LabOrderDTO> create(
+            @Valid @RequestBody LabOrderCreateDTO request,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String clientOpId) {
+        try {
+            return ResponseEntity.status(201).body(labServices.create(request, clientOpId));
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("Create lab order error", e);
+            return ResponseEntity.status(500).build();
+        }
+    }
+
     @PutMapping("/{id}/authorize")
     public ResponseEntity<LabOrderDTO> authorize(@PathVariable Integer id,
                                                  @RequestBody AuthorizeLabOrderDTO request,
@@ -76,6 +93,22 @@ public class LabOrderController {
             throw e; // 403/404/409 must keep the JSON message from ApiExceptionHandler.
         } catch (Exception e) {
             log.error("Save lab result error", e);
+            return ResponseEntity.status(500).build();
+        }
+    }
+
+    @PutMapping("/{id}/results")
+    public ResponseEntity<LabOrderDTO> saveResults(@PathVariable Integer id,
+                                                   @Valid @RequestBody LabResultsDTO request,
+                                                   @RequestHeader(value = "If-Match", required = false)
+                                                   String ifMatch) {
+        try {
+            return ResponseEntity.ok(labServices.saveResults(
+                    id, request == null ? null : request.getResults(), parseExpectedUpdatedAt(ifMatch)));
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("Save lab results error", e);
             return ResponseEntity.status(500).build();
         }
     }

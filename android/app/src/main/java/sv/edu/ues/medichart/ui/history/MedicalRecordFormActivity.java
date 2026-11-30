@@ -11,10 +11,15 @@ import androidx.annotation.Nullable;
 
 import com.google.android.material.button.MaterialButton;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.local.entity.AppointmentCache;
 import sv.edu.ues.medichart.data.local.entity.MedicalRecordCache;
 import sv.edu.ues.medichart.data.remote.dto.MedicalRecordCreateRequest;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
+import sv.edu.ues.medichart.util.Formats;
 import sv.edu.ues.medichart.util.Router;
 import sv.edu.ues.medichart.util.UiUtils;
 import sv.edu.ues.medichart.util.Validators;
@@ -30,7 +35,10 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
     };
 
     private long patientId;
+    private long appointmentId;
     private boolean allowAllTypes;
+    private Spinner appointmentSpinner;
+    private final List<Long> appointmentIds = new ArrayList<>();
     private Spinner typeSpinner;
     private EditText titleInput;
     private EditText descriptionInput;
@@ -57,8 +65,12 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
         String patientName = getIntent().getStringExtra(Router.EXTRA_PATIENT_NAME);
         allowAllTypes = getIntent().getBooleanExtra(Router.EXTRA_ALLOW_ALL_TYPES, true);
 
+        appointmentId = getIntent().getLongExtra(Router.EXTRA_APPOINTMENT_ID, 0L);
         ((TextView) findViewById(R.id.form_patient)).setText("Paciente: "
                 + (patientName == null || patientName.trim().isEmpty() ? "—" : patientName));
+
+        appointmentSpinner = findViewById(R.id.spinner_appointment);
+        loadAppointments();
 
         typeSpinner = findViewById(R.id.spinner_type);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
@@ -83,6 +95,39 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
         prescriptionInput = findViewById(R.id.input_prescription);
         saveButton = findViewById(R.id.btn_save);
         saveButton.setOnClickListener(v -> save());
+    }
+
+    /** Las citas guardadas permiten asociar el triaje o la consulta a una cita real. */
+    private void loadAppointments() {
+        app.runAsync(() -> {
+            List<AppointmentCache> rows = app.getSyncRepository()
+                    .readAppointments(patientId > 0L ? patientId : null, null, 0L, Long.MAX_VALUE);
+            List<String> labels = new ArrayList<>();
+            List<Long> ids = new ArrayList<>();
+            labels.add("Sin cita asociada");
+            ids.add(0L);
+            for (AppointmentCache row : rows) {
+                if (row.id <= 0L || row.scheduledAt <= 0L) {
+                    continue;
+                }
+                ids.add(row.id);
+                labels.add("Cita del " + Formats.shortDate(row.scheduledAt) + " "
+                        + Formats.time(row.scheduledAt)
+                        + (isEmpty(row.reason) ? "" : " · " + row.reason));
+            }
+            final List<String> options = labels;
+            app.runOnMain(() -> {
+                if (isFinishing()) {
+                    return;
+                }
+                ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                        android.R.layout.simple_spinner_item, options);
+                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                appointmentSpinner.setAdapter(adapter);
+                int preselect = ids.indexOf(appointmentId);
+                appointmentSpinner.setSelection(preselect >= 0 ? preselect : 0);
+            });
+        });
     }
 
     private void save() {
@@ -114,8 +159,13 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
             return;
         }
 
+        int position = appointmentSpinner.getSelectedItemPosition();
+        long selectedAppointment = position >= 0 && position < appointmentIds.size()
+                ? appointmentIds.get(position) : appointmentId;
+
         MedicalRecordCreateRequest request = new MedicalRecordCreateRequest();
         request.patientId = patientId;
+        request.appointmentId = selectedAppointment > 0L ? selectedAppointment : null;
         request.type = type;
         request.title = title;
         request.description = text(descriptionInput);
@@ -132,6 +182,7 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
             MedicalRecordCache pending = new MedicalRecordCache();
             pending.id = app.getSyncRepository().nextLocalMedicalRecordId();
             pending.patientId = patientId;
+            pending.appointmentId = selectedAppointment;
             pending.createdByName = "Tú";
             pending.type = type;
             pending.title = title;
@@ -160,5 +211,9 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
 
     private String text(EditText input) {
         return input.getText().toString().trim();
+    }
+
+    private boolean isEmpty(String value) {
+        return value == null || value.trim().isEmpty();
     }
 }

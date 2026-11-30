@@ -33,6 +33,8 @@ public final class Statuses {
                 return "No asistió";
             case "EN_PROCESO":
                 return "En proceso";
+            case "MUESTRA_RECIBIDA":
+                return "Muestra recibida";
             case "LISTO":
                 return "Listo para subir";
             case "DISPONIBLE":
@@ -92,6 +94,7 @@ public final class Statuses {
             case "PENDIENTE":
                 return "warning";
             case "EN_PROCESO":
+            case "MUESTRA_RECIBIDA":
                 return "info";
             case "CANCELADA":
             case "NO_ASISTIO":

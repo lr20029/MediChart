@@ -47,10 +47,16 @@ public class SecurityConfig {
                         // POST medical-records and PUT .../result are left to the service so
                         // forbidden roles receive the documented JSON message too.
                         .requestMatchers(HttpMethod.POST, "/medical-records").authenticated()
-                        .requestMatchers(HttpMethod.PUT, "/lab-orders/*/result").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/lab-orders").authenticated()
+                        .requestMatchers(HttpMethod.PUT, "/lab-orders/*/result",
+                                "/lab-orders/*/results").authenticated()
                         .requestMatchers("/medical-records", "/medical-records/**")
                         .hasAnyRole("PACIENTE", "DOCTOR", "ENFERMERO")
-                        .requestMatchers("/schedules", "/schedules/**")
+                        .requestMatchers(HttpMethod.GET, "/schedules", "/schedules/**")
+                        .hasAnyRole("PACIENTE", "DOCTOR", "ENFERMERO")
+                        .requestMatchers(HttpMethod.POST, "/schedules", "/schedules/**")
+                        .hasAnyRole("DOCTOR")
+                        .requestMatchers(HttpMethod.DELETE, "/schedules", "/schedules/**")
                         .hasAnyRole("DOCTOR")
                         .requestMatchers("/doctors", "/doctors/**",
                                 "/patients", "/patients/**",

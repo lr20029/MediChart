@@ -34,4 +34,7 @@ public interface LabOrderDao {
 
     @Query("DELETE FROM lab_order_cache WHERE id = :id")
     void deleteById(long id);
+
+    @Query("SELECT MIN(id) FROM lab_order_cache WHERE id < 0")
+    Long minLocalId();
 }

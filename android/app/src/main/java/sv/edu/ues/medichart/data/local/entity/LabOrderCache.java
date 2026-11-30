@@ -20,6 +20,8 @@ public class LabOrderCache {
     public long createdAt;
     public boolean authorized;
     public long updatedAt;
+    /** Resultados clave-valor serializados como JSON. */
+    public String resultsJson;
     public long cachedAt;
 
     public LabOrderCache() {

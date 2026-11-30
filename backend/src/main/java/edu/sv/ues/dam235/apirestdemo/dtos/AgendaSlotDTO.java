@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AgendaSlotDTO {
     private Integer id;
+    private Integer patientId;
     private long scheduledAt;
     private String patientName;
     private String reason;

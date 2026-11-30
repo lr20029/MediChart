@@ -13,4 +13,6 @@ public class MedicalRecordCreateRequest {
     public String notes;
     public String diagnosis;
     public String prescription;
+    /** Cita a la que pertenece el registro; null cuando no está asociado. */
+    public Long appointmentId;
 }

@@ -10,6 +10,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class MedicalRecordCreateDTO {
     private Integer patientId;
+    private Integer appointmentId;
     private String type;
     private String title;
     private String description;

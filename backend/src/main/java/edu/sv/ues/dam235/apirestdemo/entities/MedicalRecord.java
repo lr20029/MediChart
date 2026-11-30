@@ -29,6 +29,10 @@ public class MedicalRecord {
     @Column(name = "created_by_id", nullable = false)
     private Integer createdById;
 
+    /** Cita a la que pertenece el registro (triaje o consulta). */
+    @Column(name = "appointment_id")
+    private Integer appointmentId;
+
     /** VISITA, DIAGNOSTICO, RECETA, VACUNA or ANTECEDENTE. */
     @Column(name = "type", length = 30, nullable = false)
     private String type;

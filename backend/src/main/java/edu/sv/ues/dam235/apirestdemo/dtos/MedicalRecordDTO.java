@@ -14,6 +14,7 @@ public class MedicalRecordDTO {
     private String patientName;
     private Integer createdById;
     private String createdByName;
+    private Integer appointmentId;
     private String type;
     private String title;
     private String description;

@@ -14,4 +14,5 @@ public class LabOrderDto {
     public long createdAt;
     public boolean authorized;
     public long updatedAt;
+    public java.util.List<LabResultItemDto> results;
 }
