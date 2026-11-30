@@ -12,3 +12,4 @@ gradlew text eol=lf
 *.jpeg binary
 *.gif binary
 *.webp binary
+**/gradlew.bat linguist-vendored
