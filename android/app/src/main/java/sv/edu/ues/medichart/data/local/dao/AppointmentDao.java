@@ -21,6 +21,9 @@ public abstract class AppointmentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     public abstract void insertAll(List<AppointmentCache> rows);
 
+    @Query("SELECT * FROM appointment_cache WHERE id = :id")
+    public abstract AppointmentCache findById(long id);
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     public abstract void insert(AppointmentCache row);
 
@@ -29,6 +32,10 @@ public abstract class AppointmentDao {
             + "AND (:staffId IS NULL OR staffId = :staffId) "
             + "AND scheduledAt >= :from AND scheduledAt <= :to")
     public abstract void deleteSynced(Long patientId, Long staffId, long from, long to);
+
+    @Query("SELECT COUNT(*) FROM appointment_cache "
+            + "WHERE staffId = :staffId AND scheduledAt = :at AND status != 'CANCELADA'")
+    public abstract int countActiveAt(long staffId, long at);
 
     @Query("DELETE FROM appointment_cache WHERE id = :id")
     public abstract void deleteById(long id);

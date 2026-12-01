@@ -57,26 +57,35 @@ public class SelectLabActivity extends BaseAuthenticatedActivity {
         labContainer = findViewById(R.id.lab_container);
         labsPreferences = getSharedPreferences(PREFS_LABS, Context.MODE_PRIVATE);
 
-        ((TextView) findViewById(R.id.current_lab)).setText(
-                currentLab == null || currentLab.trim().isEmpty()
-                        ? "No hay un laboratorio autorizado actualmente."
-                        : "Laboratorio actual: " + currentLab);
-        View remove = findViewById(R.id.btn_remove_auth);
-        if (currentLab == null || currentLab.trim().isEmpty()) {
-            remove.setVisibility(View.GONE);
-        } else {
-            remove.setVisibility(View.VISIBLE);
-            remove.setOnClickListener(v -> authorize(currentLab, false));
-        }
-
-        loadLabs();
+        app.runAsync(() -> {
+            LabOrderCache cached = app.getDatabase().labOrderDao().findById(orderId);
+            final boolean assigned = cached != null && cached.authorized
+                    && cached.labName != null && !cached.labName.trim().isEmpty();
+            app.runOnMain(() -> {
+                if (isFinishing()) {
+                    return;
+                }
+                ((TextView) findViewById(R.id.current_lab)).setText(assigned
+                        ? "Laboratorio autorizado: " + cached.labName
+                        + ". No se puede revocar ni cambiar."
+                        : currentLab == null || currentLab.trim().isEmpty()
+                                ? "No hay un laboratorio autorizado actualmente."
+                                : "Laboratorio actual: " + currentLab);
+                View remove = findViewById(R.id.btn_remove_auth);
+                remove.setVisibility(assigned ? View.GONE : View.VISIBLE);
+                if (!assigned && currentLab != null && !currentLab.trim().isEmpty()) {
+                    remove.setOnClickListener(v -> authorize(currentLab, false));
+                }
+                loadLabs(assigned);
+            });
+        });
     }
 
-    private void loadLabs() {
+    private void loadLabs(final boolean assigned) {
         // La lista vista antes permite autorizar laboratorio incluso sin red.
         List<UserSummaryDto> cached = readCachedLabs();
         if (!cached.isEmpty()) {
-            render(cached);
+            render(cached, assigned);
         }
         if (!NetworkUtils.isOnline(this)) {
             if (cached.isEmpty()) {
@@ -90,7 +99,7 @@ public class SelectLabActivity extends BaseAuthenticatedActivity {
             public void onSuccess(List<UserSummaryDto> data) {
                 List<UserSummaryDto> fresh = data != null ? data : Collections.emptyList();
                 saveCachedLabs(fresh);
-                render(fresh);
+                render(fresh, assigned);
             }
 
             @Override
@@ -119,7 +128,7 @@ public class SelectLabActivity extends BaseAuthenticatedActivity {
         labsPreferences.edit().putString(KEY_LABS, gson.toJson(labs)).apply();
     }
 
-    private void render(List<UserSummaryDto> labs) {
+    private void render(List<UserSummaryDto> labs, final boolean assigned) {
         labContainer.removeAllViews();
         if (labs.isEmpty()) {
             addEmpty("No hay laboratorios registrados.");
@@ -143,7 +152,13 @@ public class SelectLabActivity extends BaseAuthenticatedActivity {
             ((TextView) row.findViewById(R.id.user_detail)).setText(
                     detail.length() > 0 ? detail.toString() : "Laboratorio registrado");
             final String labName = lab.fullName;
-            row.setOnClickListener(v -> authorize(labName, true));
+            row.setOnClickListener(v -> {
+                if (assigned) {
+                    UiUtils.toast(this, "El laboratorio ya está asignado y no se puede cambiar");
+                    return;
+                }
+                authorize(labName, true);
+            });
             labContainer.addView(row);
         }
     }

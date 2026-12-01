@@ -48,6 +48,8 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
 
         allowAllTypes = getIntent().getBooleanExtra(Router.EXTRA_ALLOW_ALL_TYPES, true);
         openFormDirectly = getIntent().getBooleanExtra(Router.EXTRA_OPEN_FORM_DIRECTLY, false);
+        targetPatientId = getIntent().getLongExtra(Router.EXTRA_PATIENT_ID, 0L);
+        targetPatientName = value(getIntent().getStringExtra(Router.EXTRA_PATIENT_NAME));
         searchResults = findViewById(R.id.search_results);
         recordContainer = findViewById(R.id.record_container);
         selectionLabel = findViewById(R.id.selection_label);
@@ -80,6 +82,9 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
         findViewById(R.id.btn_search).setOnClickListener(v ->
                 searchPatients(searchInput.getText().toString().trim()));
         findViewById(R.id.btn_new_record).setOnClickListener(v -> openForm());
+        if (targetPatientId > 0L) {
+            selectPatient(targetPatientId, targetPatientName);
+        }
     }
 
     private void searchPatients(String query) {

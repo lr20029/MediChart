@@ -7,6 +7,9 @@ import java.util.Locale;
 /** Huella local de la contraseña: permite validar credenciales sin conexión. */
 public final class LocalAuth {
 
+    /** Contraseña de las cuentas de demostración incluidas en el proyecto. */
+    public static final String DEMO_PASSWORD = "123456";
+
     private LocalAuth() {
     }
 

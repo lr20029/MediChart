@@ -43,7 +43,7 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
     private EditText dateInput;
     private EditText timeInput;
     private EditText reasonInput;
-    private EditText placeInput;
+    private View timeLayout;
     private LinearLayout scheduleContainer;
     private TextView selectionLabel;
     private TextView doctorSelectionLabel;
@@ -64,7 +64,7 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         DateTimePickers.attachDate(this, dateInput);
         DateTimePickers.attachTime(this, timeInput);
         reasonInput = findViewById(R.id.input_reason);
-        placeInput = findViewById(R.id.input_place);
+        timeLayout = findViewById(R.id.time_layout);
         scheduleContainer = findViewById(R.id.schedule_container);
         selectionLabel = findViewById(R.id.selection_label);
         doctorSelectionLabel = findViewById(R.id.doctor_selection_label);
@@ -72,9 +72,22 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
 
         long suggested = Formats.atDay(1, 9, 0);
         dateInput.setText(Formats.inputDate(suggested));
-        timeInput.setText(Formats.inputTime(suggested));
+        timeInput.setText("");
+        timeLayout.setVisibility(View.GONE);
+        findViewById(R.id.btn_custom_time).setVisibility(View.GONE);
 
-        findViewById(R.id.btn_view_slots).setOnClickListener(v -> loadSlots());
+        findViewById(R.id.btn_view_slots).setOnClickListener(v -> {
+            if (isEmpty(text(dateInput))) {
+                UiUtils.toast(this, "Selecciona primero la fecha de la cita");
+                return;
+            }
+            timeInput.setText("");
+            timeLayout.setVisibility(View.VISIBLE);
+            findViewById(R.id.btn_custom_time).setVisibility(View.VISIBLE);
+            loadSlots();
+        });
+        findViewById(R.id.btn_custom_time).setOnClickListener(v ->
+                DateTimePickers.showTime(this, timeInput));
         submitButton.setOnClickListener(v -> submit());
 
         loadUser(this::bindUser);
@@ -258,9 +271,10 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
             UiUtils.toast(this, "Selecciona un doctor primero");
             return;
         }
+        final String date = text(dateInput);
         app.runAsync(() -> {
             List<ScheduleCache> cached = app.getSyncRepository().readSchedules(doctorId);
-            app.runOnMain(() -> renderSlots(toDtos(cached)));
+            app.runOnMain(() -> renderSlots(forDate(toDtos(cached), date)));
         });
         if (!NetworkUtils.isOnline(this)) {
             refreshSyncBanner();
@@ -274,7 +288,7 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
                         app.runAsync(() -> {
                             app.getSyncRepository().replaceScheduleCache(doctorId, fresh);
                             List<ScheduleCache> cached = app.getSyncRepository().readSchedules(doctorId);
-                            app.runOnMain(() -> renderSlots(toDtos(cached)));
+                            app.runOnMain(() -> renderSlots(forDate(toDtos(cached), date)));
                         });
                     }
 
@@ -304,10 +318,22 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         return result;
     }
 
+    /** Sólo se muestran los bloques correspondientes a la fecha elegida. */
+    private List<ScheduleDto> forDate(List<ScheduleDto> slots, String date) {
+        List<ScheduleDto> result = new java.util.ArrayList<>();
+        for (ScheduleDto slot : slots) {
+            if (date.equals(Formats.inputDate(slot.startAt))) {
+                result.add(slot);
+            }
+        }
+        return result;
+    }
+
     private void renderSlots(List<ScheduleDto> slots) {
         scheduleContainer.removeAllViews();
         if (slots.isEmpty()) {
-            addEmpty(scheduleContainer, "El doctor aún no publicó horarios.");
+            addEmpty(scheduleContainer,
+                    "No hay horarios publicados para esa fecha. Puedes ingresar otra hora.");
             return;
         }
         for (ScheduleDto slot : slots) {
@@ -345,9 +371,12 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
             return;
         }
         String reason = text(reasonInput);
-        String place = text(placeInput);
-        if (reason.isEmpty() || place.isEmpty()) {
-            UiUtils.toast(this, "Escribe el motivo y el lugar de la cita");
+        if (reason.isEmpty()) {
+            UiUtils.toast(this, "Escribe el motivo de la cita");
+            return;
+        }
+        if (isEmpty(text(timeInput))) {
+            UiUtils.toast(this, "Selecciona un horario o ingresa una hora");
             return;
         }
         long scheduledAt = Formats.parseDateTime(text(dateInput), text(timeInput));
@@ -361,7 +390,7 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         }
 
         AppointmentCreateRequest request = new AppointmentCreateRequest(
-                patientId, staffId, scheduledAt, reason, place, "PENDIENTE");
+                patientId, staffId, scheduledAt, reason, null, "PENDIENTE");
         submitButton.setEnabled(false);
         app.runAsync(() -> {
             AppointmentCache pending = new AppointmentCache();
@@ -372,11 +401,11 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
             pending.patientName = patientName.isEmpty() ? "Paciente" : patientName;
             pending.staffName = doctorName.isEmpty() ? "Doctor" : doctorName;
             pending.reason = reason;
-            pending.place = place;
             pending.status = "PENDIENTE";
             pending.cachedAt = System.currentTimeMillis();
 
             app.getDatabase().appointmentDao().insert(pending);
+            app.getSyncRepository().markSlotOccupied(staffId, scheduledAt);
             app.getSyncRepository().enqueueAppointment(userId, request, pending.id);
             app.scheduleSync();
 

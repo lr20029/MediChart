@@ -21,6 +21,7 @@ import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.DateTimePickers;
 import sv.edu.ues.medichart.util.Role;
 import sv.edu.ues.medichart.util.Router;
+import sv.edu.ues.medichart.util.ThemeHelper;
 import sv.edu.ues.medichart.util.UiUtils;
 import sv.edu.ues.medichart.util.Validators;
 
@@ -58,6 +59,7 @@ public class ProfileActivity extends BaseAuthenticatedActivity {
                 .setText(UiUtils.initials(current.fullName));
 
         saveButton.setOnClickListener(v -> saveChanges());
+        bindThemeButton();
         findViewById(R.id.btn_sync_status).setOnClickListener(v -> Router.openSyncStatus(this));
         findViewById(R.id.btn_logout).setOnClickListener(v -> logout());
         findViewById(R.id.btn_logout_top).setOnClickListener(v -> logout());
@@ -104,6 +106,16 @@ public class ProfileActivity extends BaseAuthenticatedActivity {
         valueInput.setText(value == null ? "" : value);
         infoContainer.addView(card);
         return valueInput;
+    }
+
+    private void bindThemeButton() {
+        MaterialButton button = findViewById(R.id.btn_theme);
+        button.setText("Modo oscuro: " + ThemeHelper.label(ThemeHelper.getMode(this)));
+        button.setOnClickListener(v -> {
+            int mode = ThemeHelper.toggle(this);
+            button.setText("Modo oscuro: " + ThemeHelper.label(mode));
+            recreate();
+        });
     }
 
     private void saveChanges() {

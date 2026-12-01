@@ -12,6 +12,7 @@ import edu.sv.ues.dam235.apirestdemo.utilities.DtoMapper;
 import edu.sv.ues.dam235.apirestdemo.utilities.JwtUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -162,6 +163,14 @@ public class UserServicesImpl implements UserServices {
 
         return userRepository.findByRoleOrderByIdAsc(normalizedRole).stream()
                 .filter(user -> text.isEmpty() || matches(user, text))
+                .map(dtoMapper::toUserSummaryDto)
+                .toList();
+    }
+
+    @Override
+    public List<UserSummaryDTO> allUsers() {
+        return userRepository.findAll(Sort.by(Sort.Direction.ASC, "id")).stream()
+                .filter(user -> Boolean.TRUE.equals(user.getActive()))
                 .map(dtoMapper::toUserSummaryDto)
                 .toList();
     }

@@ -165,6 +165,10 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
             String person = role == Role.PACIENTE ? appointment.staffName : appointment.patientName;
             title.setText((value(person).isEmpty() ? "Cita" : value(person))
                     + " · " + Formats.shortDate(appointment.scheduledAt));
+            if (role == Role.DOCTOR && appointment.patientId > 0L) {
+                title.setOnClickListener(v -> Router.openPatientDetail(
+                        AgendaActivity.this, appointment.patientId, value(appointment.patientName)));
+            }
 
             StringBuilder detail = new StringBuilder(value(appointment.reason));
             if (!isEmpty(appointment.place)) {
@@ -182,12 +186,17 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
             View actions = getLayoutInflater().inflate(R.layout.view_appointment_actions,
                     details, false);
             Statuses.apply((TextView) actions.findViewById(R.id.appt_status), appointment.status);
+            boolean active = upcoming
+                    && !"CANCELADA".equalsIgnoreCase(value(appointment.status));
             View cancel = actions.findViewById(R.id.btn_cancel_appointment);
-            if (appointment.id < 0L || !upcoming
-                    || "CANCELADA".equalsIgnoreCase(value(appointment.status))) {
+            View change = actions.findViewById(R.id.btn_reschedule_appointment);
+            if (!active) {
                 cancel.setVisibility(View.GONE);
+                change.setVisibility(View.GONE);
             } else {
-                cancel.setOnClickListener(v -> cancel(appointment.id));
+                cancel.setOnClickListener(v -> cancel(appointment));
+                change.setVisibility(View.VISIBLE);
+                change.setOnClickListener(v -> Router.openReschedule(this, appointment));
             }
             details.addView(actions);
 
@@ -195,20 +204,42 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
         }
     }
 
-    private void cancel(final long appointmentId) {
-        app.getRepository().cancelAppointment(appointmentId,
-                new AppRepository.RepoCallback<AppointmentDto>() {
-                    @Override
-                    public void onSuccess(AppointmentDto data) {
-                        UiUtils.toast(AgendaActivity.this, "Cita cancelada");
-                        loadAppointments();
-                    }
-
-                    @Override
-                    public void onError(String message, int code) {
-                        handleApiError(message, code);
-                    }
-                });
+    /** Cancela también sin conexión: la operación queda en la cola de sincronización. */
+    private void cancel(final AppointmentDto appointment) {
+        final long appointmentId = appointment.id;
+        app.runAsync(() -> {
+            if (appointmentId < 0L) {
+                // Era una cita local: se descarta y su horario vuelve a estar libre.
+                AppointmentCache local = app.getDatabase().appointmentDao().findById(appointmentId);
+                if (local != null && !"CANCELADA".equalsIgnoreCase(value(local.status))) {
+                    local.status = "CANCELADA";
+                    app.getDatabase().appointmentDao().insert(local);
+                }
+                app.getDatabase().syncOperationDao().deleteAppointmentCreate(userId, appointmentId);
+                app.getDatabase().appointmentDao().deleteById(appointmentId);
+                app.getSyncRepository().releaseSlotIfFree(appointment.staffId, appointment.scheduledAt);
+            } else {
+                AppointmentCache row = app.getDatabase().appointmentDao().findById(appointmentId);
+                if (row == null) {
+                    row = new AppointmentCache();
+                    row.id = appointmentId;
+                    row.patientId = appointment.patientId;
+                    row.staffId = appointment.staffId;
+                }
+                row.status = "CANCELADA";
+                row.cachedAt = System.currentTimeMillis();
+                app.getDatabase().appointmentDao().insert(row);
+                app.getSyncRepository().releaseSlotIfFree(row.staffId, row.scheduledAt);
+                app.getSyncRepository().enqueueAppointmentCancel(userId, appointmentId);
+            }
+            app.scheduleSync();
+            app.runOnMain(() -> {
+                UiUtils.toast(this,
+                        "Cita cancelada. Se sincronizará automáticamente.");
+                refreshSyncBanner();
+                loadAppointments();
+            });
+        });
     }
 
     private void addEmpty(String message) {

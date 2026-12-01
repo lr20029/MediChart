@@ -132,10 +132,9 @@ public class DownloadWorker extends Worker {
             partialFailure = true;
         }
 
-        // Catálogos compartidos: se guardan aunque la descarga de otras entidades falle.
-        partialFailure |= downloadCatalog("DOCTOR", repository, safeExecute(api.doctors("")));
-        partialFailure |= downloadCatalog("PATIENT", repository, safeExecute(api.patients("")));
-        partialFailure |= downloadCatalog("LAB", repository, safeExecute(api.labs()));
+        // Catálogo completo: permite buscar personas y entrar sin conexión con
+        // cualquier cuenta descargada en este dispositivo.
+        partialFailure |= downloadCatalog("ALL", repository, safeExecute(api.allUsers()));
 
         repository.touchSync();
         Data output = new Data.Builder().putBoolean("partial_failure", partialFailure).build();

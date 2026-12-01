@@ -25,6 +25,15 @@ public interface SyncOperationDao {
     @Query("SELECT * FROM sync_operations WHERE id = :id")
     SyncOperation findById(long id);
 
+    @Query("SELECT * FROM sync_operations WHERE userId = :userId "
+            + "AND entity = 'APPOINTMENT' AND action = 'CREATE' AND localId = :localId "
+            + "AND status IN ('PENDING', 'FAILED', 'NEEDS_AUTH', 'IN_FLIGHT') LIMIT 1")
+    SyncOperation findAppointmentCreate(long userId, long localId);
+
+    @Query("DELETE FROM sync_operations WHERE userId = :userId "
+            + "AND entity = 'APPOINTMENT' AND action = 'CREATE' AND localId = :localId")
+    void deleteAppointmentCreate(long userId, long localId);
+
     @Query("UPDATE sync_operations SET status = 'PENDING' "
             + "WHERE userId = :userId AND status = 'IN_FLIGHT'")
     void resetInFlight(long userId);
@@ -37,7 +46,7 @@ public interface SyncOperationDao {
     int countNeedsAuth(long userId);
 
     @Query("SELECT * FROM sync_operations WHERE userId = :userId "
-            + "AND status IN ('FAILED', 'CONFLICT', 'REJECTED', 'NEEDS_AUTH') "
+            + "AND status IN ('PENDING', 'FAILED', 'CONFLICT', 'REJECTED', 'NEEDS_AUTH') "
             + "ORDER BY createdAt DESC")
     List<SyncOperation> attention(long userId);
 

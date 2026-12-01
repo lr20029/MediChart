@@ -85,7 +85,10 @@ public class SyncStatusActivity extends BaseAuthenticatedActivity {
                     SyncRepository.operationLabel(op));
             ((TextView) row.findViewById(R.id.sync_op_error)).setText(
                     op.lastError == null || op.lastError.trim().isEmpty()
-                            ? "Sin detalles adicionales." : op.lastError);
+                            ? SyncOperation.STATUS_PENDING.equals(op.status)
+                                    ? "Guardado en este dispositivo. Se enviará automáticamente."
+                                    : "Sin detalles adicionales."
+                            : op.lastError);
 
             TextView badge = row.findViewById(R.id.sync_op_status);
             badge.setText(statusLabel(op.status));
@@ -143,6 +146,9 @@ public class SyncStatusActivity extends BaseAuthenticatedActivity {
         }
         if (SyncOperation.STATUS_REJECTED.equals(status)) {
             return "Rechazado";
+        }
+        if (SyncOperation.STATUS_PENDING.equals(status)) {
+            return "Pendiente";
         }
         return "Sin conexión";
     }

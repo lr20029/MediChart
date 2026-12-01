@@ -177,9 +177,11 @@ public class LoginActivity extends AppCompatActivity {
                 setLoading(false);
                 if (cached == null) {
                     passwordLayout.setError("Correo o contraseña incorrectos. Sin conexión "
-                            + "sólo puedes entrar con una cuenta usada antes en este dispositivo.");
+                            + "sólo puedes entrar con una cuenta guardada en este dispositivo.");
                     return;
                 }
+                app.runAsync(() -> app.getSyncRepository()
+                        .savePasswordHash(cached.email, password));
                 app.getSession().clearTokens();
                 app.getSession().save(cached.id);
                 app.getSession().saveUserRole(cached.role);

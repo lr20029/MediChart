@@ -3,10 +3,12 @@ package edu.sv.ues.dam235.apirestdemo.implementations;
 import edu.sv.ues.dam235.apirestdemo.dtos.AgendaSlotDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentCreateDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentDTO;
+import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentRescheduleDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentStatsDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.NextAppointmentDTO;
 import edu.sv.ues.dam235.apirestdemo.entities.Appointment;
 import edu.sv.ues.dam235.apirestdemo.repositories.AppointmentRepository;
+import edu.sv.ues.dam235.apirestdemo.repositories.ScheduleSlotRepository;
 import edu.sv.ues.dam235.apirestdemo.services.AppointmentServices;
 import edu.sv.ues.dam235.apirestdemo.utilities.CurrentUser;
 import edu.sv.ues.dam235.apirestdemo.utilities.DtoMapper;
@@ -25,16 +27,21 @@ public class AppointmentServicesImpl implements AppointmentServices {
     private static final String STATUS_CONFIRMADA = "CONFIRMADA";
     private static final String STATUS_PENDIENTE = "PENDIENTE";
     private static final String STATUS_CANCELADA = "CANCELADA";
+    private static final String STATUS_OCUPADO = "OCUPADO";
+    private static final String STATUS_DISPONIBLE = "DISPONIBLE";
     private static final List<String> PENDING_STATUSES = List.of(STATUS_PENDIENTE);
 
     private final AppointmentRepository appointmentRepository;
+    private final ScheduleSlotRepository scheduleSlotRepository;
     private final DtoMapper dtoMapper;
     private final CurrentUser currentUser;
 
     public AppointmentServicesImpl(AppointmentRepository appointmentRepository,
+                                   ScheduleSlotRepository scheduleSlotRepository,
                                    DtoMapper dtoMapper,
                                    CurrentUser currentUser) {
         this.appointmentRepository = appointmentRepository;
+        this.scheduleSlotRepository = scheduleSlotRepository;
         this.dtoMapper = dtoMapper;
         this.currentUser = currentUser;
     }
@@ -117,16 +124,8 @@ public class AppointmentServicesImpl implements AppointmentServices {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "La fecha y la hora deben ser futuras");
         }
-        if (appointmentRepository.existsByPatientIdAndScheduledAtAndStatusNot(
-                request.getPatientId(), scheduledAt, STATUS_CANCELADA)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "El paciente ya tiene una cita en ese horario");
-        }
-        if (appointmentRepository.existsByStaffIdAndScheduledAtAndStatusNot(
-                request.getStaffId(), scheduledAt, STATUS_CANCELADA)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "El personal ya tiene una cita en ese horario");
-        }
+        // Se permite agendar en horarios ya ocupados o no ofertados: la sobreposición
+        // sólo se valida al reagendar, para liberar correctamente el horario anterior.
 
         Appointment appointment = new Appointment();
         appointment.setPatientId(request.getPatientId());
@@ -138,7 +137,9 @@ public class AppointmentServicesImpl implements AppointmentServices {
                 ? STATUS_PENDIENTE : request.getStatus());
         appointment.setClientOpId(key);
         try {
-            return dtoMapper.toAppointmentDto(appointmentRepository.saveAndFlush(appointment));
+            Appointment saved = appointmentRepository.saveAndFlush(appointment);
+            setSlotStatus(saved.getStaffId(), saved.getScheduledAt(), STATUS_OCUPADO);
+            return dtoMapper.toAppointmentDto(saved);
         } catch (DataIntegrityViolationException e) {
             // Another concurrent retry won: return the original instead of a duplicate.
             Optional<Appointment> replay = replayIfExists(key);
@@ -181,8 +182,76 @@ public class AppointmentServicesImpl implements AppointmentServices {
             return null;
         }
         return appointmentRepository.findById(id).map(appointment -> {
+            long at = appointment.getScheduledAt();
+            Integer staffId = appointment.getStaffId();
             appointment.setStatus(STATUS_CANCELADA);
-            return dtoMapper.toAppointmentDto(appointmentRepository.save(appointment));
+            Appointment saved = appointmentRepository.save(appointment);
+            // El bloque vuelve a estar disponible sólo si nadie más lo ocupa.
+            if (!appointmentRepository.existsByStaffIdAndScheduledAtAndStatusNot(
+                    staffId, at, STATUS_CANCELADA)) {
+                setSlotStatus(staffId, at, STATUS_DISPONIBLE);
+            }
+            return dtoMapper.toAppointmentDto(saved);
         }).orElse(null);
+    }
+
+    @Override
+    public AppointmentDTO reschedule(Integer id, AppointmentRescheduleDTO request) {
+        if ("LABORATORIO".equals(currentUser.role())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "No tienes permiso para reagendar citas");
+        }
+        if (id == null) {
+            return null;
+        }
+        Appointment appointment = appointmentRepository.findById(id).orElse(null);
+        if (appointment == null) {
+            return null;
+        }
+        if (STATUS_CANCELADA.equals(appointment.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "No se puede reagendar una cita cancelada");
+        }
+        if (request == null || request.getScheduledAt() <= System.currentTimeMillis()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "La nueva fecha y hora deben ser futuras");
+        }
+        long newAt = request.getScheduledAt();
+        long oldAt = appointment.getScheduledAt();
+        Integer staffId = appointment.getStaffId();
+        if (appointmentRepository.existsByStaffIdAndScheduledAtAndStatusNotAndIdNot(
+                staffId, newAt, STATUS_CANCELADA, id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Ese horario ya está ocupado");
+        }
+        if (appointmentRepository.existsByPatientIdAndScheduledAtAndStatusNotAndIdNot(
+                appointment.getPatientId(), newAt, STATUS_CANCELADA, id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El paciente ya tiene una cita en ese horario");
+        }
+        appointment.setScheduledAt(newAt);
+        if (request.getReason() != null && !request.getReason().isBlank()) {
+            appointment.setReason(request.getReason());
+        }
+        Appointment saved = appointmentRepository.save(appointment);
+        setSlotStatus(staffId, newAt, STATUS_OCUPADO);
+        if (oldAt != newAt && !appointmentRepository.existsByStaffIdAndScheduledAtAndStatusNot(
+                staffId, oldAt, STATUS_CANCELADA)) {
+            setSlotStatus(staffId, oldAt, STATUS_DISPONIBLE);
+        }
+        return dtoMapper.toAppointmentDto(saved);
+    }
+
+    /** Sincroniza el estado del bloque horario con las citas vigentes. */
+    private void setSlotStatus(Integer doctorId, long at, String status) {
+        if (doctorId == null) {
+            return;
+        }
+        scheduleSlotRepository
+                .findFirstByDoctorIdAndStartAtLessThanEqualAndEndAtGreaterThan(doctorId, at, at)
+                .ifPresent(slot -> {
+                    slot.setStatus(status);
+                    scheduleSlotRepository.save(slot);
+                });
     }
 }

@@ -41,7 +41,7 @@ public final class DateTimePickers {
         dialog.show();
     }
 
-    private static void showTime(Activity activity, EditText input) {
+    public static void showTime(Activity activity, EditText input) {
         LocalTime time = parseTime(text(input));
         if (time == null) {
             time = LocalTime.of(9, 0);

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Paleta oscura de MediChart. Los nombres se conservan para que todos los layouts
+         y estilos existentes cambien de tema sin editar cada vista. -->
+    <color name="primary">#A8C7FF</color>
+    <color name="on_primary">#001C38</color>
+    <color name="primary_container">#2B4A73</color>
+    <color name="on_primary_container">#D3E4FF</color>
+
+    <color name="secondary">#B4BFCE</color>
+    <color name="secondary_container">#374353</color>
+    <color name="on_secondary_container">#D7E3F8</color>
+
+    <color name="surface">#12161C</color>
+    <color name="surface_dim">#1D222B</color>
+    <color name="surface_container_lowest">#0B0E12</color>
+    <color name="surface_container_low">#1A1F27</color>
+    <color name="surface_container">#222832</color>
+    <color name="surface_container_high">#2B323D</color>
+    <color name="surface_container_highest">#353D49</color>
+
+    <color name="on_surface">#E6E8EC</color>
+    <color name="on_surface_variant">#C3C7D0</color>
+    <color name="outline">#9299A5</color>
+    <color name="outline_variant">#555D69</color>
+
+    <color name="warning">#F0B35B</color>
+    <color name="warning_container">#5A3D0B</color>
+    <color name="on_warning_container">#FFEED5</color>
+
+    <color name="success">#66CE8A</color>
+    <color name="success_container">#1D4A2C</color>
+    <color name="on_success_container">#D4F7DF</color>
+
+    <color name="error">#FFB4AB</color>
+    <color name="error_container">#5F1B1B</color>
+    <color name="on_error_container">#FFDAD6</color>
+
+    <color name="scrim">#99000000</color>
+
+    <color name="chip_text">#E6E8EC</color>
+    <color name="chip_background">#2B323D</color>
+    <color name="chip_stroke">#555D69</color>
+    <color name="nav_item_color">#C3C7D0</color>
+</resources>

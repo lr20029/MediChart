@@ -11,4 +11,8 @@ public interface ScheduleSlotRepository extends JpaRepository<ScheduleSlot, Inte
     List<ScheduleSlot> findByDoctorIdOrderByStartAtAsc(Integer doctorId);
 
     Optional<ScheduleSlot> findByClientOpId(String clientOpId);
+
+    /** Bloque que contiene una hora concreta; se usa para marcarlo ocupado o libre. */
+    java.util.Optional<ScheduleSlot> findFirstByDoctorIdAndStartAtLessThanEqualAndEndAtGreaterThan(
+            Integer doctorId, long at, long endAfter);
 }

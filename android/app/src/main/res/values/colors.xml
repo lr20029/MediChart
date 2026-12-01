@@ -36,4 +36,6 @@
     <color name="on_error_container">#93000A</color>
 
     <color name="scrim">#33000000</color>
+
+    <!-- chip_text, chip_background, chip_stroke y nav_item_color son ColorStateList en res/color. -->
 </resources>

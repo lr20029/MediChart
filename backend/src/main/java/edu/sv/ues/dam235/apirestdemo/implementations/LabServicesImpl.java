@@ -55,13 +55,20 @@ public class LabServicesImpl implements LabServices {
 
     @Override
     public LabStatsDTO stats(Integer doctorId, long since) {
-        int pending = labOrderRepository.countByStatusAndAuthorizedTrue("PENDIENTE");
-        int inProcess = labOrderRepository.countByStatusAndAuthorizedTrue("EN_PROCESO");
-        // "recent" is the only counter narrowed by doctorId: when the doctor is
-        // supplied it counts that doctor's authorized orders created at/after `since`.
+        // Pacientes y doctores también deben ver las órdenes nuevas sin autorizar;
+        // el laboratorio sólo puede trabajar con las ya autorizadas.
+        boolean includeNew = !"LABORATORIO".equals(currentUser.role());
+        int pending = includeNew
+                ? labOrderRepository.countByStatus("PENDIENTE")
+                : labOrderRepository.countByStatusAndAuthorizedTrue("PENDIENTE");
+        int inProcess = includeNew
+                ? labOrderRepository.countByStatus("EN_PROCESO")
+                : labOrderRepository.countByStatusAndAuthorizedTrue("EN_PROCESO");
         int recent = doctorId == null
-                ? labOrderRepository.countByCreatedAtGreaterThanEqualAndAuthorizedTrue(since)
-                : labOrderRepository.countByOrderedByIdAndCreatedAtGreaterThanEqualAndAuthorizedTrue(doctorId, since);
+                ? (includeNew ? labOrderRepository.countByCreatedAtGreaterThanEqual(since)
+                        : labOrderRepository.countByCreatedAtGreaterThanEqualAndAuthorizedTrue(since))
+                : (includeNew ? labOrderRepository.countByOrderedByIdAndCreatedAtGreaterThanEqual(doctorId, since)
+                        : labOrderRepository.countByOrderedByIdAndCreatedAtGreaterThanEqualAndAuthorizedTrue(doctorId, since));
         return new LabStatsDTO(pending, inProcess, recent);
     }
 
@@ -70,16 +77,26 @@ public class LabServicesImpl implements LabServices {
         int size = limit == null || limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
         Pageable pageable = PageRequest.of(0, size);
 
+        boolean includeNew = !"LABORATORIO".equals(currentUser.role());
         List<LabOrder> orders;
         if (patientId != null && doctorId != null) {
-            orders = labOrderRepository.findByPatientIdAndOrderedByIdAndAuthorizedTrueOrderByCreatedAtDesc(
-                    patientId, doctorId, pageable);
+            orders = includeNew
+                    ? labOrderRepository.findByPatientIdAndOrderedByIdOrderByCreatedAtDesc(
+                            patientId, doctorId, pageable)
+                    : labOrderRepository.findByPatientIdAndOrderedByIdAndAuthorizedTrueOrderByCreatedAtDesc(
+                            patientId, doctorId, pageable);
         } else if (patientId != null) {
-            orders = labOrderRepository.findByPatientIdAndAuthorizedTrueOrderByCreatedAtDesc(patientId, pageable);
+            orders = includeNew
+                    ? labOrderRepository.findByPatientIdOrderByCreatedAtDesc(patientId, pageable)
+                    : labOrderRepository.findByPatientIdAndAuthorizedTrueOrderByCreatedAtDesc(patientId, pageable);
         } else if (doctorId != null) {
-            orders = labOrderRepository.findByOrderedByIdAndAuthorizedTrueOrderByCreatedAtDesc(doctorId, pageable);
+            orders = includeNew
+                    ? labOrderRepository.findByOrderedByIdOrderByCreatedAtDesc(doctorId, pageable)
+                    : labOrderRepository.findByOrderedByIdAndAuthorizedTrueOrderByCreatedAtDesc(doctorId, pageable);
         } else {
-            orders = labOrderRepository.findByAuthorizedTrueOrderByCreatedAtDesc(pageable);
+            orders = includeNew
+                    ? labOrderRepository.findByOrderByCreatedAtDesc(pageable)
+                    : labOrderRepository.findByAuthorizedTrueOrderByCreatedAtDesc(pageable);
         }
         return orders.stream().map(dtoMapper::toLabOrderDto).toList();
     }
@@ -154,7 +171,15 @@ public class LabServicesImpl implements LabServices {
                     "No tienes permiso para autorizar esta orden");
         }
         validateVersion(order, expectedUpdatedAt);
+        if (order.isAuthorized() && !isBlank(order.getLabName())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Esta orden ya tiene un laboratorio asignado. No se puede revocar la autorización ni cambiar de laboratorio.");
+        }
         if (request != null) {
+            if (Boolean.FALSE.equals(request.getAuthorized()) && order.isAuthorized()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "No se puede revocar una orden ya autorizada");
+            }
             if (request.getLabName() != null && !request.getLabName().isBlank()) {
                 order.setLabName(request.getLabName());
             }

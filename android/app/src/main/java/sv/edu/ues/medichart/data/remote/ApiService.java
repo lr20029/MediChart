@@ -14,6 +14,7 @@ import retrofit2.http.Query;
 import sv.edu.ues.medichart.data.remote.dto.AgendaDto;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentRescheduleRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentStatsDto;
 import sv.edu.ues.medichart.data.remote.dto.AuthResponse;
 import sv.edu.ues.medichart.data.remote.dto.LabAuthorizeRequest;
@@ -52,6 +53,9 @@ public interface ApiService {
 
     @POST("users/register")
     Call<AuthResponse> register(@Body RegisterRequest request);
+
+    @GET("users/all")
+    Call<List<UserSummaryDto>> allUsers();
 
     @GET("users/me")
     Call<UserDto> me();
@@ -106,6 +110,10 @@ public interface ApiService {
     Call<AppointmentDto> createAppointment(
             @Body AppointmentCreateRequest request,
             @Header("X-Idempotency-Key") String clientOpId);
+
+    @PUT("appointments/{id}/reschedule")
+    Call<AppointmentDto> rescheduleAppointment(@Path("id") long id,
+                                               @Body AppointmentRescheduleRequest request);
 
     @POST("appointments/{id}/cancel")
     Call<AppointmentDto> cancelAppointment(@Path("id") long id);

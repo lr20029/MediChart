@@ -4,6 +4,7 @@ import edu.sv.ues.dam235.apirestdemo.dtos.ProfileUpdateDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.RegisterDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.TokenDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.UserDTO;
+import edu.sv.ues.dam235.apirestdemo.dtos.UserSummaryDTO;
 import edu.sv.ues.dam235.apirestdemo.services.UserServices;
 import jakarta.validation.Valid;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+
+import java.util.List;
 
 @Slf4j
 @RestController
@@ -43,6 +46,11 @@ public class UserController {
             log.error("Register error", e);
             return ResponseEntity.status(500).build();
         }
+    }
+
+    @GetMapping("/all")
+    public ResponseEntity<List<UserSummaryDTO>> allUsers() {
+        return ResponseEntity.ok(userServices.allUsers());
     }
 
     @GetMapping("/me")

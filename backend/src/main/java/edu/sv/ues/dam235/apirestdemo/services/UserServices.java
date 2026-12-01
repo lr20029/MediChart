@@ -20,4 +20,7 @@ public interface UserServices {
 
     /** Shared search for doctors/patients/labs; blank query returns the whole role. */
     List<UserSummaryDTO> searchUsers(String query, String role);
+
+    /** Todo el catálogo activo, para que la app pueda trabajar sin conexión. */
+    List<UserSummaryDTO> allUsers();
 }

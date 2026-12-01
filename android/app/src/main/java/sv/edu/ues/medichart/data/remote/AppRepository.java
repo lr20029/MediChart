@@ -16,6 +16,7 @@ import sv.edu.ues.medichart.data.remote.dto.AgendaDto;
 import sv.edu.ues.medichart.data.remote.dto.ApiError;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentRescheduleRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentStatsDto;
 import sv.edu.ues.medichart.data.remote.dto.AuthResponse;
 import sv.edu.ues.medichart.data.remote.dto.LabAuthorizeRequest;
@@ -125,6 +126,11 @@ public class AppRepository {
     public void createAppointment(AppointmentCreateRequest request,
                                   RepoCallback<AppointmentDto> callback) {
         enqueue(api.createAppointment(request), callback);
+    }
+
+    public void rescheduleAppointment(long id, AppointmentRescheduleRequest request,
+                                      RepoCallback<AppointmentDto> callback) {
+        enqueue(api.rescheduleAppointment(id, request), callback);
     }
 
     public void cancelAppointment(long id, RepoCallback<AppointmentDto> callback) {

@@ -73,7 +73,7 @@ public class LabOrderDetailActivity extends BaseAuthenticatedActivity {
         status = getIntent().getStringExtra(Router.EXTRA_ORDER_STATUS);
         labName = getIntent().getStringExtra(Router.EXTRA_ORDER_LAB_NAME);
         note = getIntent().getStringExtra(Router.EXTRA_ORDER_NOTE);
-        boolean authorized = getIntent().getBooleanExtra(Router.EXTRA_ORDER_AUTHORIZED, false);
+        final boolean authorized = getIntent().getBooleanExtra(Router.EXTRA_ORDER_AUTHORIZED, false);
         long createdAt = getIntent().getLongExtra(Router.EXTRA_ORDER_CREATED_AT, 0L);
 
         ((TextView) findViewById(R.id.detail_patient)).setText(
@@ -130,7 +130,9 @@ public class LabOrderDetailActivity extends BaseAuthenticatedActivity {
         if (role == Role.LABORATORIO) {
             findViewById(R.id.results_action_card).setVisibility(View.VISIBLE);
         } else if (role == Role.PACIENTE || role == Role.DOCTOR) {
-            findViewById(R.id.btn_select_lab).setVisibility(View.VISIBLE);
+            boolean authorized = getIntent().getBooleanExtra(Router.EXTRA_ORDER_AUTHORIZED, false);
+            boolean assigned = authorized && labName != null && !labName.trim().isEmpty();
+            findViewById(R.id.btn_select_lab).setVisibility(assigned ? View.GONE : View.VISIBLE);
         } else {
             UiUtils.toast(this, "Sólo consulta: no puedes modificar esta orden");
         }

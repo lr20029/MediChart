@@ -64,6 +64,7 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
         patientId = getIntent().getLongExtra(Router.EXTRA_PATIENT_ID, 0L);
         String patientName = getIntent().getStringExtra(Router.EXTRA_PATIENT_NAME);
         allowAllTypes = getIntent().getBooleanExtra(Router.EXTRA_ALLOW_ALL_TYPES, true);
+        String recordType = getIntent().getStringExtra(Router.EXTRA_RECORD_TYPE);
 
         appointmentId = getIntent().getLongExtra(Router.EXTRA_APPOINTMENT_ID, 0L);
         ((TextView) findViewById(R.id.form_patient)).setText("Paciente: "
@@ -77,7 +78,15 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
                 android.R.layout.simple_spinner_item, LABELS);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         typeSpinner.setAdapter(adapter);
-        if (!allowAllTypes) {
+        if (recordType != null && !recordType.trim().isEmpty()) {
+            for (int i = 0; i < TYPES.length; i++) {
+                if (TYPES[i].equalsIgnoreCase(recordType)) {
+                    typeSpinner.setSelection(i);
+                    break;
+                }
+            }
+            typeSpinner.setEnabled(false);
+        } else if (!allowAllTypes) {
             typeSpinner.setSelection(0);
             typeSpinner.setEnabled(false);
             findViewById(R.id.layout_diagnosis).setVisibility(View.GONE);

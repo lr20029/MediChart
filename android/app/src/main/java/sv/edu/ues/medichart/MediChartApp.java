@@ -30,6 +30,7 @@ import sv.edu.ues.medichart.data.sync.DownloadWorker;
 import sv.edu.ues.medichart.data.sync.SyncRepository;
 import sv.edu.ues.medichart.data.sync.SyncWorker;
 import sv.edu.ues.medichart.util.SessionManager;
+import sv.edu.ues.medichart.util.ThemeHelper;
 
 /** Punto de entrada: cliente de la API, sesión y ejecución en segundo plano. */
 public class MediChartApp extends Application {
@@ -48,12 +49,13 @@ public class MediChartApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        ThemeHelper.apply(this);
         instance = this;
         session = new SessionManager(this);
         repository = new AppRepository(this);
         database = Room.databaseBuilder(this, AppDatabase.class, "medichart.db")
                 .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3,
-                        AppDatabase.MIGRATION_3_4)
+                        AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
                 .build();
         syncRepository = new SyncRepository(this, database);
     }
@@ -86,8 +88,9 @@ public class MediChartApp extends Application {
     public void scheduleSync() {
         long userId = session.getUserId();
         // Una sesión válida sin token es una sesión offline: los cambios se
-        // conservan en la cola hasta que la persona vuelva a iniciar sesión.
-        if (userId <= 0L || !session.hasToken()) {
+        // conservan en la cola y se envían en cuanto haya red; si el token
+        // caducó, el worker los marca como "requiere inicio de sesión".
+        if (userId <= 0L) {
             return;
         }
         Constraints constraints = new Constraints.Builder()

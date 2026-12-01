@@ -139,7 +139,8 @@ public class DoctorDashboardActivity extends BaseAuthenticatedActivity {
             ((TextView) row.findViewById(R.id.slot_patient)).setText(slot.patientName);
             ((TextView) row.findViewById(R.id.slot_reason)).setText(slot.reason);
             Statuses.apply(row.findViewById(R.id.slot_status), slot.status);
-            row.setOnClickListener(v -> Router.openHistorial(this, R.id.nav_patients));
+            row.setOnClickListener(v -> Router.openPatientDetail(
+                    this, slot.patientId, slot.patientName));
             agendaContainer.addView(row);
         }
     }

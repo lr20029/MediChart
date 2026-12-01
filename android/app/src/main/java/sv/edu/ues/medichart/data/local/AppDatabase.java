@@ -26,7 +26,7 @@ import sv.edu.ues.medichart.data.local.entity.UserCache;
         LabOrderCache.class,
         SyncOperation.class,
         UserCache.class
-}, version = 4, exportSchema = false)
+}, version = 5, exportSchema = false)
 public abstract class AppDatabase extends RoomDatabase {
 
     public static final Migration MIGRATION_1_2 = new Migration(1, 2) {
@@ -93,6 +93,15 @@ public abstract class AppDatabase extends RoomDatabase {
             database.execSQL("ALTER TABLE `medical_record_cache` "
                     + "ADD COLUMN `appointmentId` INTEGER NOT NULL DEFAULT 0");
             database.execSQL("ALTER TABLE `lab_order_cache` ADD COLUMN `resultsJson` TEXT");
+        }
+    };
+
+    /** Unifica el usuario de la sesión con el catálogo local completo. */
+    public static final Migration MIGRATION_4_5 = new Migration(4, 5) {
+        @Override
+        public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("UPDATE OR REPLACE `user_cache` SET `category` = 'ALL' "
+                    + "WHERE `category` = 'SELF'");
         }
     };
 

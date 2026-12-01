@@ -7,9 +7,11 @@ import android.content.Intent;
 import androidx.appcompat.app.AppCompatActivity;
 
 import sv.edu.ues.medichart.R;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
 import sv.edu.ues.medichart.ui.appointments.AgendaActivity;
 import sv.edu.ues.medichart.ui.appointments.AgendarCitaActivity;
+import sv.edu.ues.medichart.ui.appointments.RescheduleActivity;
 import sv.edu.ues.medichart.ui.auth.LoginActivity;
 import sv.edu.ues.medichart.ui.common.PlaceholderActivity;
 import sv.edu.ues.medichart.ui.doctor.DoctorDashboardActivity;
@@ -23,6 +25,7 @@ import sv.edu.ues.medichart.ui.lab.LabOrdersActivity;
 import sv.edu.ues.medichart.ui.lab.SelectLabActivity;
 import sv.edu.ues.medichart.ui.nurse.NurseDashboardActivity;
 import sv.edu.ues.medichart.ui.patient.PatientDashboardActivity;
+import sv.edu.ues.medichart.ui.doctor.PatientDetailActivity;
 import sv.edu.ues.medichart.ui.sync.SyncStatusActivity;
 
 /** Centraliza la navegación entre actividades. */
@@ -35,8 +38,15 @@ public final class Router {
     public static final String EXTRA_PATIENT_ID = "extra_patient_id";
     public static final String EXTRA_PATIENT_NAME = "extra_patient_name";
     public static final String EXTRA_APPOINTMENT_ID = "extra_appointment_id";
+    public static final String EXTRA_APPOINTMENT_PATIENT_ID = "extra_appointment_patient_id";
+    public static final String EXTRA_APPOINTMENT_STAFF_ID = "extra_appointment_staff_id";
+    public static final String EXTRA_APPOINTMENT_PATIENT_NAME = "extra_appointment_patient_name";
+    public static final String EXTRA_APPOINTMENT_STAFF_NAME = "extra_appointment_staff_name";
+    public static final String EXTRA_APPOINTMENT_AT = "extra_appointment_at";
+    public static final String EXTRA_APPOINTMENT_REASON = "extra_appointment_reason";
     public static final String EXTRA_ALLOW_ALL_TYPES = "extra_allow_all_types";
     public static final String EXTRA_OPEN_FORM_DIRECTLY = "extra_open_form_directly";
+    public static final String EXTRA_RECORD_TYPE = "extra_record_type";
     public static final String EXTRA_ORDER_ID = "extra_order_id";
     public static final String EXTRA_ORDER_STATUS_FILTER = "extra_order_status_filter";
     public static final String EXTRA_ORDER_PATIENT_NAME = "extra_order_patient_name";
@@ -87,6 +97,25 @@ public final class Router {
         activity.startActivity(new Intent(activity, AgendarCitaActivity.class));
     }
 
+    public static void openReschedule(Activity activity, AppointmentDto appointment) {
+        Intent intent = new Intent(activity, RescheduleActivity.class);
+        intent.putExtra(EXTRA_APPOINTMENT_ID, appointment.id);
+        intent.putExtra(EXTRA_APPOINTMENT_PATIENT_ID, appointment.patientId);
+        intent.putExtra(EXTRA_APPOINTMENT_STAFF_ID, appointment.staffId);
+        intent.putExtra(EXTRA_APPOINTMENT_PATIENT_NAME, appointment.patientName);
+        intent.putExtra(EXTRA_APPOINTMENT_STAFF_NAME, appointment.staffName);
+        intent.putExtra(EXTRA_APPOINTMENT_AT, appointment.scheduledAt);
+        intent.putExtra(EXTRA_APPOINTMENT_REASON, appointment.reason);
+        activity.startActivity(intent);
+    }
+
+    public static void openPatientDetail(Activity activity, long patientId, String patientName) {
+        Intent intent = new Intent(activity, PatientDetailActivity.class);
+        intent.putExtra(EXTRA_PATIENT_ID, patientId);
+        intent.putExtra(EXTRA_PATIENT_NAME, patientName);
+        activity.startActivity(intent);
+    }
+
     public static void openHistorial(Activity activity, int navItemId) {
         openHistorial(activity, navItemId, true, false);
     }
@@ -100,9 +129,28 @@ public final class Router {
         activity.startActivity(intent);
     }
 
+    public static void openPatientHistory(Activity activity, long patientId, String patientName) {
+        Intent intent = new Intent(activity, HistorialMedicoActivity.class);
+        intent.putExtra(EXTRA_NAV_ID, R.id.nav_patients);
+        intent.putExtra(EXTRA_ALLOW_ALL_TYPES, true);
+        intent.putExtra(EXTRA_PATIENT_ID, patientId);
+        intent.putExtra(EXTRA_PATIENT_NAME, patientName);
+        activity.startActivity(intent);
+    }
+
     public static void openMedicalRecordForm(Activity activity, long patientId,
                                              String patientName, boolean allowAllTypes) {
         openMedicalRecordForm(activity, patientId, patientName, allowAllTypes, 0L);
+    }
+
+    public static void openMedicalRecordForm(Activity activity, long patientId,
+                                             String patientName, String recordType) {
+        Intent intent = new Intent(activity, MedicalRecordFormActivity.class);
+        intent.putExtra(EXTRA_PATIENT_ID, patientId);
+        intent.putExtra(EXTRA_PATIENT_NAME, patientName);
+        intent.putExtra(EXTRA_ALLOW_ALL_TYPES, true);
+        intent.putExtra(EXTRA_RECORD_TYPE, recordType);
+        activity.startActivity(intent);
     }
 
     /** Abre el formulario con la cita que originó la visita o el triaje. */

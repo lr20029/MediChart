@@ -29,6 +29,10 @@ public interface ScheduleDao {
             + "AND (:doctorId IS NULL OR doctorId = :doctorId)")
     void deleteSynced(Long doctorId);
 
+    @Query("UPDATE schedule_cache SET status = :status "
+            + "WHERE doctorId = :doctorId AND startAt <= :at AND endAt > :at")
+    void setStatusAt(long doctorId, long at, String status);
+
     @Query("DELETE FROM schedule_cache WHERE id = :id")
     void deleteById(long id);
 

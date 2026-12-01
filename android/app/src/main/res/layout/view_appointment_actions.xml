@@ -26,6 +26,17 @@
         android:layout_weight="1" />
 
     <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_reschedule_appointment"
+        style="@style/Widget.MediChart.Button.Text"
+        android:layout_width="wrap_content"
+        android:layout_height="36dp"
+        android:minWidth="0dp"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:text="Reagendar"
+        android:visibility="gone" />
+
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/btn_cancel_appointment"
         style="@style/Widget.MediChart.Button.Text"
         android:layout_width="wrap_content"

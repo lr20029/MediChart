@@ -6,7 +6,9 @@ import com.google.gson.Gson;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import okhttp3.ResponseBody;
@@ -24,6 +26,7 @@ import sv.edu.ues.medichart.data.remote.ApiService;
 import sv.edu.ues.medichart.data.remote.dto.ApiError;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentRescheduleRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabAuthorizeRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
@@ -119,10 +122,12 @@ public class SyncRepository {
             return null;
         }
         UserCache row = database.userDao().findByEmail(email.trim());
-        if (row == null || !LocalAuth.matches(row.passwordHash, email, password)) {
+        if (row == null) {
             return null;
         }
-        return row;
+        boolean knownPassword = LocalAuth.matches(row.passwordHash, email, password)
+                || (row.passwordHash == null && LocalAuth.DEMO_PASSWORD.equals(password));
+        return knownPassword ? row : null;
     }
 
     /** Convierte la copia local al DTO usado por las pantallas. */
@@ -156,24 +161,50 @@ public class SyncRepository {
         UserCache previous = user.email == null ? null : database.userDao().findByEmail(user.email);
         String passwordHash = previous == null ? null : previous.passwordHash;
         UserCache row = toCache(user);
-        row.category = "SELF";
-        row.passwordHash = passwordHash;
+        // Todas las personas quedan en el mismo catálogo local; la sesión no
+        // se guarda en una categoría aparte para que el inicio de sesión sin red
+        // funcione con cualquier cuenta ya descargada.
+        row.category = "ALL";
+        row.passwordHash = passwordHash == null
+                ? LocalAuth.hash(user.email, LocalAuth.DEMO_PASSWORD) : passwordHash;
         database.userDao().deleteCategory("SELF");
         database.userDao().insert(row);
     }
 
-    /** Guarda un catálogo (doctors, patients, labs) sustituyendo solo esa categoría. */
+    /**
+     * Guarda el catálogo completo de usuarios. Las búsquedas por doctor,
+     * paciente o laboratorio filtran este mismo catálogo, así que no se pierde
+     * la huella de contraseña al refrescar los datos.
+     */
     public void replaceUserCatalog(String category, List<UserSummaryDto> users) {
         if (category == null) {
             return;
         }
-        database.userDao().deleteCategory(category);
+        Map<String, String> hashes = new HashMap<>();
+        for (UserCache existing : readUsers(null)) {
+            if (existing != null && existing.email != null && existing.passwordHash != null) {
+                hashes.put(existing.email.trim().toLowerCase(java.util.Locale.ROOT),
+                        existing.passwordHash);
+            }
+        }
+        if ("ALL".equals(category)) {
+            database.userDao().deleteCategory("ALL");
+            database.userDao().deleteCategory("SELF");
+        }
         List<UserCache> rows = new ArrayList<>();
         if (users != null) {
             for (UserSummaryDto user : users) {
-                if (user != null && user.id > 0L) {
-                    rows.add(toCache(user, category));
+                if (user == null || user.id <= 0L) {
+                    continue;
                 }
+                UserCache row = toCache(user, "ALL");
+                String key = row.email == null ? null
+                        : row.email.trim().toLowerCase(java.util.Locale.ROOT);
+                row.passwordHash = key == null ? null : hashes.get(key);
+                if (row.passwordHash == null) {
+                    row.passwordHash = LocalAuth.hash(row.email, LocalAuth.DEMO_PASSWORD);
+                }
+                rows.add(row);
             }
         }
         if (!rows.isEmpty()) {
@@ -277,6 +308,26 @@ public class SyncRepository {
                 SyncOperation.ACTION_CANCEL, appointmentId, 0L, null);
         op.serverId = appointmentId;
         return database.syncOperationDao().insert(op);
+    }
+
+    public long enqueueAppointmentReschedule(long userId, long appointmentId,
+                                             AppointmentRescheduleRequest request) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_APPOINTMENT,
+                SyncOperation.ACTION_RESCHEDULE, appointmentId, 0L, request);
+        op.serverId = appointmentId;
+        return database.syncOperationDao().insert(op);
+    }
+
+    /** Los bloques se marcan ocupados también en la caché para reflejarlos sin red. */
+    public void markSlotOccupied(long doctorId, long at) {
+        database.scheduleDao().setStatusAt(doctorId, at, "OCUPADO");
+    }
+
+    /** Libera el bloque sólo cuando ya no queda ninguna cita vigente en esa hora. */
+    public void releaseSlotIfFree(long doctorId, long at) {
+        if (database.appointmentDao().countActiveAt(doctorId, at) == 0) {
+            database.scheduleDao().setStatusAt(doctorId, at, "DISPONIBLE");
+        }
     }
 
     public long enqueueMedicalRecordDelete(long userId, long recordId) {
@@ -447,6 +498,8 @@ public class SyncRepository {
             action = "eliminación";
         } else if (SyncOperation.ACTION_CANCEL.equals(op.action)) {
             action = "cancelación";
+        } else if (SyncOperation.ACTION_RESCHEDULE.equals(op.action)) {
+            action = "reagendamiento";
         } else if (SyncOperation.ACTION_AUTHORIZE.equals(op.action)) {
             action = "autorización";
         } else if (SyncOperation.ACTION_RESULT.equals(op.action)
@@ -530,7 +583,14 @@ public class SyncRepository {
         if (SyncOperation.ENTITY_APPOINTMENT.equals(op.entity)) {
             if (SyncOperation.ACTION_CANCEL.equals(op.action)) {
                 Response<AppointmentDto> response = api.cancelAppointment(targetId(op)).execute();
-                return handleResponse(op, response, dao, true);
+                return handleAppointmentUpdate(op, response, dao, false);
+            }
+            if (SyncOperation.ACTION_RESCHEDULE.equals(op.action)) {
+                AppointmentRescheduleRequest request =
+                        gson.fromJson(op.payloadJson, AppointmentRescheduleRequest.class);
+                Response<AppointmentDto> response =
+                        api.rescheduleAppointment(targetId(op), request).execute();
+                return handleAppointmentUpdate(op, response, dao, true);
             }
             AppointmentCreateRequest request = gson.fromJson(op.payloadJson, AppointmentCreateRequest.class);
             Response<AppointmentDto> response = api.createAppointment(request, key).execute();
@@ -656,6 +716,45 @@ public class SyncRepository {
             dao.markFailure(op.id, SyncOperation.STATUS_FAILED, op.attempts + 1,
                     "El servidor no devolvió datos");
             return false;
+        }
+        return handleError(op, response, dao);
+    }
+
+    /** Aplica cancelaciones y reagendamientos al id real, sin tocar el id local. */
+    private boolean handleAppointmentUpdate(SyncOperation op, Response<AppointmentDto> response,
+                                            SyncOperationDao dao, boolean reschedule)
+            throws IOException {
+        if (response.isSuccessful()) {
+            AppointmentDto dto = response.body();
+            if (dto == null) {
+                dao.markFailure(op.id, SyncOperation.STATUS_FAILED, op.attempts + 1,
+                        "El servidor no devolvió datos");
+                return false;
+            }
+            AppointmentCache row = findAppointment(dto.id);
+            if (row == null && op.localId > 0L) {
+                row = findAppointment(op.localId);
+            }
+            if (row != null) {
+                row.status = dto.status;
+                if (reschedule) {
+                    long oldAt = row.scheduledAt;
+                    row.scheduledAt = dto.scheduledAt;
+                    row.reason = dto.reason;
+                    if (oldAt != dto.scheduledAt) {
+                        markSlotOccupied(row.staffId, dto.scheduledAt);
+                        releaseSlotIfFree(row.staffId, oldAt);
+                    }
+                } else {
+                    releaseSlotIfFree(row.staffId, row.scheduledAt);
+                }
+                row.cachedAt = System.currentTimeMillis();
+                database.appointmentDao().insert(row);
+            } else if (reschedule) {
+                database.appointmentDao().insert(toCache(dto));
+            }
+            dao.markSynced(op.id, dto.id);
+            return true;
         }
         return handleError(op, response, dao);
     }

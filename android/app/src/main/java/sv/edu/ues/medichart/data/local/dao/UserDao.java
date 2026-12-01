@@ -20,15 +20,15 @@ public interface UserDao {
     UserCache findById(long id);
 
     @Query("SELECT * FROM user_cache WHERE LOWER(email) = LOWER(:email) "
-            + "AND passwordHash IS NOT NULL "
-            + "ORDER BY CASE WHEN category = 'SELF' THEN 0 ELSE 1 END LIMIT 1")
+            + "ORDER BY CASE WHEN passwordHash IS NOT NULL THEN 0 ELSE 1 END LIMIT 1")
     UserCache findByEmail(String email);
 
     @Query("SELECT * FROM user_cache WHERE (:query IS NULL OR :query = '' "
             + "OR LOWER(fullName) LIKE '%' || LOWER(:query) || '%' "
             + "OR LOWER(email) LIKE '%' || LOWER(:query) || '%' "
             + "OR LOWER(code) LIKE '%' || LOWER(:query) || '%') "
-            + "AND (:category IS NULL OR category = :category) ORDER BY fullName ASC")
+            + "AND (:category IS NULL OR category = :category OR category = 'ALL') "
+            + "ORDER BY fullName ASC")
     List<UserCache> search(String query, String category);
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

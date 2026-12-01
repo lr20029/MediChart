@@ -68,6 +68,7 @@ public abstract class BaseAuthenticatedActivity extends AppCompatActivity {
         if (hasSession()) {
             app.scheduleSync();
             refreshSyncBanner();
+            refreshBellBadge();
         }
     }
 
@@ -218,8 +219,32 @@ public abstract class BaseAuthenticatedActivity extends AppCompatActivity {
         }
         View bell = findViewById(R.id.header_bell);
         if (bell != null) {
-            bell.setOnClickListener(v -> UiUtils.toast(this, "No tienes notificaciones nuevas"));
+            bell.setOnClickListener(v -> Router.openSyncStatus(this));
+            refreshBellBadge();
         }
+    }
+
+    /** El timbre abre el detalle de cambios pendientes y muestra cuántos hay. */
+    private void refreshBellBadge() {
+        TextView count = findViewById(R.id.header_bell_count);
+        if (count == null) {
+            return;
+        }
+        app.runAsync(() -> {
+            int total = app.getSyncRepository().countAttention(userId)
+                    + app.getSyncRepository().countNeedsAuth(userId);
+            app.runOnMain(() -> {
+                if (isFinishing()) {
+                    return;
+                }
+                if (total <= 0) {
+                    count.setVisibility(View.GONE);
+                } else {
+                    count.setText(total > 9 ? "9+" : String.valueOf(total));
+                    count.setVisibility(View.VISIBLE);
+                }
+            });
+        });
     }
 
     protected void setupBottomNav(int selectedItemId) {

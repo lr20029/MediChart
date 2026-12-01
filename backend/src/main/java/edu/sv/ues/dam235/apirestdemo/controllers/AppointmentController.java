@@ -3,6 +3,7 @@ package edu.sv.ues.dam235.apirestdemo.controllers;
 import edu.sv.ues.dam235.apirestdemo.dtos.AgendaSlotDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentCreateDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentDTO;
+import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentRescheduleDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentStatsDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.NextAppointmentDTO;
 import edu.sv.ues.dam235.apirestdemo.services.AppointmentServices;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -93,6 +95,23 @@ public class AppointmentController {
             throw e; // 403/409/400 must keep the JSON message from ApiExceptionHandler.
         } catch (Exception e) {
             log.error("Create appointment error", e);
+            return ResponseEntity.status(500).build();
+        }
+    }
+
+    @PutMapping("/{id}/reschedule")
+    public ResponseEntity<AppointmentDTO> reschedule(@PathVariable Integer id,
+                                                     @RequestBody AppointmentRescheduleDTO request) {
+        try {
+            AppointmentDTO changed = appointmentServices.reschedule(id, request);
+            if (changed == null) {
+                return ResponseEntity.status(404).build();
+            }
+            return ResponseEntity.ok(changed);
+        } catch (ResponseStatusException e) {
+            throw e; // 400/403/409 must keep the JSON message from ApiExceptionHandler.
+        } catch (Exception e) {
+            log.error("Reschedule appointment error", e);
             return ResponseEntity.status(500).build();
         }
     }

@@ -3,6 +3,7 @@ package edu.sv.ues.dam235.apirestdemo.services;
 import edu.sv.ues.dam235.apirestdemo.dtos.AgendaSlotDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentCreateDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentDTO;
+import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentRescheduleDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentStatsDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.NextAppointmentDTO;
 
@@ -24,4 +25,7 @@ public interface AppointmentServices {
 
     /** Returns null when the appointment does not exist. */
     AppointmentDTO cancel(Integer id);
+
+    /** Mueve la cita a otra fecha/hora libre. Returns null when it does not exist. */
+    AppointmentDTO reschedule(Integer id, AppointmentRescheduleDTO request);
 }
