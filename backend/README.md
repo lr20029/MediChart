@@ -90,13 +90,13 @@ All paths below are relative to the base URL.
 | GET | `/appointments/next` | yes | `?patientId=&from=` (epoch millis) | `200` `{id,scheduledAt,doctorName,specialty,place,status}` or `204` |
 | GET | `/appointments/counts` | yes | `?staffId=&from=&to=&patientId=` | `200` `{total,pending,patientTotal}`; missing params count as `0` |
 | POST | `/appointments` | any role except `LABORATORIO` | `AppointmentCreateDTO`, optional `X-Idempotency-Key` | `201 APPOINTMENT_DTO` in `PENDIENTE`; `409` on double-booking/unavailable slot; patients must use a published available slot; replays return the original row |
-| PUT | `/appointments/{id}/reschedule` | related user | `AppointmentRescheduleDTO` | `200 APPOINTMENT_DTO`; patients must use a published available slot; `400/403/404/409` on invalid requests |
+| PUT | `/appointments/{id}/reschedule` | own patient or assigned `DOCTOR`/`ENFERMERO`; no `LABORATORIO` | `AppointmentRescheduleDTO` | `200 APPOINTMENT_DTO`; patients must use a published available slot; `400/403/404/409` on invalid requests |
 | PUT | `/appointments/{id}/status` | assigned `DOCTOR` or `ENFERMERO` | `{"status":"CONFIRMADA"}` or `{"status":"FINALIZADA"}` | `200 APPOINTMENT_DTO`; only `PENDIENTE → CONFIRMADA → FINALIZADA`; same-state retries are idempotent |
-| POST | `/appointments/{id}/cancel` | related patient/staff | — | `200` updated appointment JSON (`CANCELADA`); `404` if absent; `409` if finalized |
+| POST | `/appointments/{id}/cancel` | own patient (vigente/futura) or assigned `DOCTOR`/`ENFERMERO`; no `LABORATORIO` | — | `200` updated appointment JSON (`CANCELADA`); `404` if absent; `409` if finalized |
 | GET | `/medical-records?patientId=&type=` | `PACIENTE`, `DOCTOR`, `ENFERMERO` | both optional; patients are always restricted to their own id | `200` array of `MEDICAL_RECORD_DTO`, newest first |
 | POST | `/medical-records` | `DOCTOR`, `ENFERMERO` | `MEDICAL_RECORD_CREATE`, optional `X-Idempotency-Key` | `201 MEDICAL_RECORD_DTO`; `403` for patients/labs; `400` for invalid type; replays return the original row |
 | DELETE | `/medical-records/{id}` | `DOCTOR` | — | `204`; `403` otherwise; `404` if missing |
-| GET | `/schedules?doctorId=` | `DOCTOR` | optional | `200` array of `SCHEDULE_DTO`, `startAt` ASC |
+| GET | `/schedules?doctorId=` | any role | optional | `200` array of `SCHEDULE_DTO`, `startAt` ASC |
 | POST | `/schedules` | `DOCTOR` | `{doctorId,startAt,endAt}`, optional `X-Idempotency-Key` | `201 SCHEDULE_DTO`; `403` if not own id; `400` if `endAt <= startAt`; replays return the original row |
 | DELETE | `/schedules/{id}` | `DOCTOR` | optional `If-Match: <updatedAt>` | `204` if owner; `403` otherwise; `404` if missing; `409` if version is stale |
 | GET | `/lab-orders/stats` | yes | `?doctorId=&since=` (epoch millis) | `200` `{pending,inProcess,recent}`, authorized orders only |
@@ -157,7 +157,7 @@ require `diagnosis`, and prescriptions require `prescription`. `ENFERMERO` may o
 `VISITA` entries and their `diagnosis` and `prescription` are always returned as `null`. Only
 `DOCTOR` can delete records.
 
-`SCHEDULE_DTO` = `{id,doctorId,doctorName,startAt,endAt,status,updatedAt}` (`status` is `DISPONIBLE`).
+`SCHEDULE_DTO` = `{id,doctorId,doctorName,startAt,endAt,status,updatedAt}` (`status` is `DISPONIBLE` or `OCUPADO`; patients can book only `DISPONIBLE`).
 
 `LabOrderDTO` = `{id,patientId,orderedById,patientName,examName,status,note,orderedByName,labName,createdAt,authorized,updatedAt}`.
 

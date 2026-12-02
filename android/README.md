@@ -95,19 +95,21 @@ dispositivo ni red. El reporte está en
    `{"token":"...", "refreshToken":"...", "expireIn":"1800000",
    "refreshExpiresIn":"604800000", "user":{...}}`.
 2. La app guarda ambos tokens y el `id` del usuario en `SharedPreferences`
-   (`SessionManager`). **Nunca guarda contraseñas**.
+   (`SessionManager`). **No guarda contraseña en claro**; para login offline guarda una huella local `passwordHash` (`LocalAuth.hash`, SHA-256 con email + contraseña), no la contraseña original.
 3. Un interceptor de OkHttp añade `Authorization: Bearer <token>` a todas las
    peticiones, excepto `auth/login`, `auth/refresh` y `users/register`.
 4. Si una respuesta es `401`, el authenticador llama a `POST auth/refresh` con el
    refresh token, guarda el par renovado y reintenta la petición original. Si el
    refresh también falla, la operación queda en `NEEDS_AUTH` y hay que iniciar
-   sesión de nuevo.
+   sesión de nuevo. `NEEDS_AUTH` abre `Router.openLogin(..., forceOnline=true)`, no auto-resume offline.
 5. El registro (`POST users/register`) devuelve el mismo objeto de autenticación
    (access + refresh) y entra directamente con el rol indicado por los chips.
 6. `POST auth/logout` envía ambos tokens para invalidarlos en el backend; la app
-   borra los datos locales tanto si responde como si falla.
-7. Al reabrir la app se valida la sesión con `GET users/me`; si falla, se
-   permanece en la pantalla de inicio de sesión.
+   `ProfileActivity.finishLogout()` hace `session.clear()` (id, rol, tokens, `lastSyncAt`) tanto si responde como si falla; no borra por completo Room. Esto es distinto del login offline.
+7. Al reabrir la app, si `SessionManager.isLoggedIn()` se reanuda sesión:
+   - online + token válido se valida con `GET users/me`; si falla sin red se usa `resumeOffline()`, y si falla online se limpia sesión;
+   - sin red o sin token se usa `resumeOffline()` con `UserCache`;
+   - `FORCE_ONLINE` fuerza login online, por ejemplo `NEEDS_AUTH`.
 
 ### Cuentas de demostración
 
@@ -285,6 +287,18 @@ después. Todas las pantallas con datos tienen el banner `sync_banner`; desde
   devuelve el recurso original en vez de crear un duplicado.
 - **WorkManager** envía la cola con `NetworkType.CONNECTED` y
   `ExistingWorkPolicy.KEEP` por usuario.
+- **Login offline:** `LoginActivity.attemptOfflineLogin(...)` no necesita servidor;
+  usa `UserCache` activa + `LocalAuth`, y **no llama `clearTokens()`**. Si ya había
+  JWT/refresh, se conservan. Pero **sin token server válido no se sincroniza**; no
+  es login online. Un logout `session.clear()` borra tokens; offline login posterior
+  sin JWT no puede subir cola sin re-auth.
+- **Reconexión automática:** `MediChartApp` registra `ConnectivityManager.NetworkCallback`;
+  `onAvailable`/`onCapabilitiesChanged` -> `scheduleSync`.
+- `scheduleSync()` exige `userId > 0` **y `session.hasToken()`**; `syncPending()` no
+  envía cola sin token. Offline, la cola queda pendiente.
+- `SyncRepository` reencola `NEEDS_AUTH` si hay token; `ApiClient` intenta `auth/refresh`.
+  Si no, login online + `reenqueueAfterLogin` + `scheduleSync`.
+- **No se convierte `session` en “online”;** no hay flag online; se infiere con `NetworkUtils.isOnline` + `hasToken`.
 - **Refresh automático:** un 401 renueva access y refresh token y reintenta la
   petición. Si no hay refresh válido, la operación pasa a `NEEDS_AUTH`; al volver
   a iniciar sesión se reencola automáticamente.
@@ -299,8 +313,8 @@ después. Todas las pantallas con datos tienen el banner `sync_banner`; desde
 
 ### Base de datos local
 
-`AppDatabase` (`medichart.db`) está en la **versión 2** y migra desde la 1 con
-`MIGRATION_1_2` (sin borrar datos):
+`AppDatabase` (`medichart.db`) está en la **versión 5** y migra sin borrar datos con
+`MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4` y `MIGRATION_4_5`:
 
 | Tabla | Contenido |
 |---|---|

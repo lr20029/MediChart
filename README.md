@@ -20,10 +20,10 @@ El prototipo visual de React no está incluido.
 
 | Herramienta | Versión recomendada |
 | --- | --- |
-| JDK | **21** (sirve para Android y para el backend) |
+| JDK | **Android/JBR 21; backend Java 17** |
 | Android Studio | **Narwhal 2025.2 o posterior** |
 | Android SDK Platform | **API 36** (`compileSdk = 36`) |
-| Gradle | **9.4.1** (se descarga con el wrapper) |
+| Gradle | **9.6.0** (se descarga con el wrapper) |
 | Maven | **Wrapper incluido** (`mvnw.cmd` / `./mvnw`) |
 | MariaDB | 10.x / 11.x / 13.x en `localhost:3306` |
 
@@ -151,9 +151,9 @@ milisegundos epoch (`long`).
 | `GET` | `/appointments/counts` | `staffId`, `from`, `to`, `patientId` | Contadores de citas | Autenticado |
 | `POST` | `/appointments` | `AppointmentCreateDTO` | Crea cita en `PENDIENTE`; pacientes solo en horarios ofertados y disponibles | Autenticado; 400 / 403 / 409 |
 | `PUT` | `/appointments/{id}/status` | `{ "status": "CONFIRMADA" }` o `FINALIZADA` | Cambia `PENDIENTE → CONFIRMADA → FINALIZADA` | Solo el profesional asignado (doctor o enfermero); 400 / 403 / 404 / 409 |
-| `POST` | `/appointments/{id}/cancel` | — | Cancela una cita vigente | Paciente o personal relacionado |
-| `PUT` | `/appointments/{id}/reschedule` | `AppointmentRescheduleDTO` | Reagenda; pacientes solo a horarios ofertados y disponibles | Autenticado; 400 / 403 / 404 / 409 |
-| `GET` | `/schedules` | `doctorId` opcional | Lista horarios | Solo `DOCTOR` |
+| `POST` | `/appointments/{id}/cancel` | — | Cancela una cita vigente | Paciente propia/vigente/futura; `DOCTOR`/`ENFERMERO` asignados; no `LABORATORIO` |
+| `PUT` | `/appointments/{id}/reschedule` | `AppointmentRescheduleDTO` | Reagenda; pacientes solo propias a horarios ofertados/disponibles; `DOCTOR`/`ENFERMERO` asignados y libre; no terminal | Autenticado; 400 / 403 / 404 / 409 |
+| `GET` | `/schedules` | `doctorId` opcional | Lista horarios | Autenticado |
 | `POST` | `/schedules` | `ScheduleCreateDTO`, header opcional `X-Idempotency-Key` | Crea horario; 201; reintentos devuelven el original | Solo `DOCTOR`; 400 / 409 |
 | `DELETE` | `/schedules/{id}` | Header opcional `If-Match` | Elimina horario; 204; 409 si la versión cambió | Solo `DOCTOR` |
 | `GET` | `/medical-records` | `patientId`, `type` | Lista registros | `PACIENTE`, `DOCTOR`, `ENFERMERO` |
@@ -199,7 +199,7 @@ También hay ejemplos listos para usar en `backend/http/requests.http` y `backen
 1. `File > Open...`
 2. Selecciona la carpeta **`android/`**, no la raíz del repo y no la carpeta `app/`.
 3. Acepta el diálogo de confianza.
-4. Espera el **Gradle Sync**; la primera vez descarga Gradle 9.4.1.
+4. Espera el **Gradle Sync**; la primera vez descarga Gradle 9.6.0.
 5. En `File > Project Structure > Gradle JDK`, elige **JBR 21** o un **JDK 21**.
 6. En SDK Manager instala **Android 16 (API 36)** y Build-Tools.
 
