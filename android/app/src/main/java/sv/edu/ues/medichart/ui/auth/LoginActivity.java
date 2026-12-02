@@ -97,16 +97,21 @@ public class LoginActivity extends AppCompatActivity {
 
     /** Reanuda una sesión guardada sin depender del token ni de la red. */
     private void resumeOffline() {
-        UserCache cached = app.getSyncRepository().readUser(app.getSession().getUserId());
-        UserDto current = SyncRepository.toDto(cached);
-        if (current == null || current.id <= 0L) {
-            app.getSession().clear();
-            return;
-        }
-        app.getSession().save(current.id);
-        app.getSession().saveUserRole(current.role);
-        startActivity(Router.dashboardIntent(this, current.role));
-        finish();
+        // Room no permite consultas en el hilo principal. La navegación vuelve al hilo UI.
+        app.runAsync(() -> {
+            UserCache cached = app.getSyncRepository().readUser(app.getSession().getUserId());
+            UserDto current = SyncRepository.toDto(cached);
+            app.runOnMain(() -> {
+                if (current == null || current.id <= 0L) {
+                    app.getSession().clear();
+                    return;
+                }
+                app.getSession().save(current.id);
+                app.getSession().saveUserRole(current.role);
+                startActivity(Router.dashboardIntent(this, current.role));
+                finish();
+            });
+        });
     }
 
     private void attemptLogin() {
@@ -130,6 +135,10 @@ public class LoginActivity extends AppCompatActivity {
         }
 
         hideKeyboard();
+        if (!NetworkUtils.isOnline(this)) {
+            attemptOfflineLogin(email, password);
+            return;
+        }
         setLoading(true);
         app.getRepository().login(email, password, new AppRepository.RepoCallback<AuthResponse>() {
             @Override

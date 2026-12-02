@@ -2,13 +2,22 @@ package sv.edu.ues.medichart.util;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /** Huella local de la contraseña: permite validar credenciales sin conexión. */
 public final class LocalAuth {
 
     /** Contraseña de las cuentas de demostración incluidas en el proyecto. */
     public static final String DEMO_PASSWORD = "123456";
+
+    private static final Set<String> DEMO_EMAILS = new HashSet<>(Arrays.asList(
+            "paciente@medichart.com",
+            "doctor@medichart.com",
+            "enfermera@medichart.com",
+            "laboratorio@medichart.com"));
 
     private LocalAuth() {
     }
@@ -34,5 +43,11 @@ public final class LocalAuth {
     public static boolean matches(String storedHash, String email, String password) {
         String candidate = hash(email, password);
         return candidate != null && candidate.equals(storedHash);
+    }
+
+    /** Solo las cuentas demo documentadas pueden entrar sin una huella previa. */
+    public static boolean isDemoCredentials(String email, String password) {
+        return email != null && DEMO_PASSWORD.equals(password)
+                && DEMO_EMAILS.contains(email.trim().toLowerCase(Locale.ROOT));
     }
 }

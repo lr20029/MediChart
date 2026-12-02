@@ -27,7 +27,12 @@ public interface UserDao {
             + "OR LOWER(fullName) LIKE '%' || LOWER(:query) || '%' "
             + "OR LOWER(email) LIKE '%' || LOWER(:query) || '%' "
             + "OR LOWER(code) LIKE '%' || LOWER(:query) || '%') "
-            + "AND (:category IS NULL OR category = :category OR category = 'ALL') "
+            + "AND (:category IS NULL OR :category = 'ALL' "
+            + "OR category = :category OR category = 'ALL') "
+            + "AND (:category IS NULL OR :category = 'ALL' "
+            + "OR (:category = 'DOCTOR' AND UPPER(role) = 'DOCTOR') "
+            + "OR (:category = 'PATIENT' AND UPPER(role) = 'PACIENTE') "
+            + "OR (:category = 'LAB' AND UPPER(role) = 'LABORATORIO')) "
             + "ORDER BY fullName ASC")
     List<UserCache> search(String query, String category);
 

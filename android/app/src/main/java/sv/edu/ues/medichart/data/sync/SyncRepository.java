@@ -105,14 +105,16 @@ public class SyncRepository {
         if (email == null || email.trim().isEmpty() || password == null) {
             return;
         }
-        UserCache row = database.userDao().findByEmail(email.trim());
+        String normalizedEmail = email.trim();
+        UserCache row = database.userDao().findByEmail(normalizedEmail);
         if (row == null) {
-            row = database.userDao().findById(session.getUserId());
-        }
-        if (row == null) {
+            // Nunca se asigna una contraseña a otra cuenta por no encontrar el correo.
             return;
         }
-        row.passwordHash = LocalAuth.hash(row.email == null ? email : row.email, password);
+        if (row.email == null || row.email.trim().isEmpty()) {
+            row.email = normalizedEmail;
+        }
+        row.passwordHash = LocalAuth.hash(row.email, password);
         database.userDao().insert(row);
     }
 
@@ -122,11 +124,11 @@ public class SyncRepository {
             return null;
         }
         UserCache row = database.userDao().findByEmail(email.trim());
-        if (row == null) {
+        if (row == null || !row.active) {
             return null;
         }
-        boolean knownPassword = LocalAuth.matches(row.passwordHash, email, password)
-                || (row.passwordHash == null && LocalAuth.DEMO_PASSWORD.equals(password));
+        boolean knownPassword = LocalAuth.matches(row.passwordHash, row.email, password)
+                || LocalAuth.isDemoCredentials(row.email, password);
         return knownPassword ? row : null;
     }
 
@@ -153,20 +155,21 @@ public class SyncRepository {
         return dto;
     }
 
-    /** Guarda el usuario de la sesión bajo la categoría SELF. */
+    /** Guarda la sesión sin borrar datos ni credenciales conocidas. */
     public void saveCurrentUser(UserDto user) {
         if (user == null || user.id <= 0L) {
             return;
         }
-        UserCache previous = user.email == null ? null : database.userDao().findByEmail(user.email);
-        String passwordHash = previous == null ? null : previous.passwordHash;
+        UserCache previous = database.userDao().findById(user.id);
         UserCache row = toCache(user);
-        // Todas las personas quedan en el mismo catálogo local; la sesión no
-        // se guarda en una categoría aparte para que el inicio de sesión sin red
-        // funcione con cualquier cuenta ya descargada.
+        mergeMissingUserData(row, previous);
         row.category = "ALL";
-        row.passwordHash = passwordHash == null
-                ? LocalAuth.hash(user.email, LocalAuth.DEMO_PASSWORD) : passwordHash;
+
+        UserCache hashSource = previous;
+        if ((hashSource == null || hashSource.passwordHash == null) && user.email != null) {
+            hashSource = database.userDao().findByEmail(user.email);
+        }
+        row.passwordHash = hashSource == null ? null : hashSource.passwordHash;
         database.userDao().deleteCategory("SELF");
         database.userDao().insert(row);
     }
@@ -181,8 +184,13 @@ public class SyncRepository {
             return;
         }
         Map<String, String> hashes = new HashMap<>();
+        Map<Long, UserCache> existingById = new HashMap<>();
         for (UserCache existing : readUsers(null)) {
-            if (existing != null && existing.email != null && existing.passwordHash != null) {
+            if (existing == null) {
+                continue;
+            }
+            existingById.put(existing.id, existing);
+            if (existing.email != null && existing.passwordHash != null) {
                 hashes.put(existing.email.trim().toLowerCase(java.util.Locale.ROOT),
                         existing.passwordHash);
             }
@@ -197,12 +205,18 @@ public class SyncRepository {
                 if (user == null || user.id <= 0L) {
                     continue;
                 }
+                UserCache previous = existingById.get(user.id);
                 UserCache row = toCache(user, "ALL");
+                mergeMissingUserData(row, previous);
+                if (previous != null) {
+                    // UserSummaryDto no trae todos los campos de activación ni credenciales.
+                    row.active = previous.active;
+                    row.passwordHash = previous.passwordHash;
+                }
                 String key = row.email == null ? null
                         : row.email.trim().toLowerCase(java.util.Locale.ROOT);
-                row.passwordHash = key == null ? null : hashes.get(key);
-                if (row.passwordHash == null) {
-                    row.passwordHash = LocalAuth.hash(row.email, LocalAuth.DEMO_PASSWORD);
+                if (row.passwordHash == null && key != null) {
+                    row.passwordHash = hashes.get(key);
                 }
                 rows.add(row);
             }
@@ -210,6 +224,24 @@ public class SyncRepository {
         if (!rows.isEmpty()) {
             database.userDao().insertAll(rows);
         }
+    }
+
+    private static void mergeMissingUserData(UserCache target, UserCache previous) {
+        if (previous == null) {
+            return;
+        }
+        if (target.fullName == null) target.fullName = previous.fullName;
+        if (target.email == null) target.email = previous.email;
+        if (target.phone == null) target.phone = previous.phone;
+        if (target.sex == null) target.sex = previous.sex;
+        if (target.birthDate == null) target.birthDate = previous.birthDate;
+        if (target.code == null) target.code = previous.code;
+        if (target.bloodType == null) target.bloodType = previous.bloodType;
+        if (target.specialty == null) target.specialty = previous.specialty;
+        if (target.institution == null) target.institution = previous.institution;
+        if (target.role == null) target.role = previous.role;
+        if (target.address == null) target.address = previous.address;
+        if (target.services == null) target.services = previous.services;
     }
 
     public void replaceAppointmentCache(List<AppointmentDto> rows, Long patientId, Long staffId,
@@ -940,6 +972,8 @@ public class SyncRepository {
         row.address = dto.address;
         row.services = dto.services;
         row.category = category;
+        // Los catálogos sólo incluyen usuarios habilitados; el estado se conserva al mezclar.
+        row.active = true;
         row.cachedAt = System.currentTimeMillis();
         return row;
     }
