@@ -44,10 +44,13 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
     private EditText timeInput;
     private EditText reasonInput;
     private View timeLayout;
+    private View timeSpacer;
     private LinearLayout scheduleContainer;
     private TextView selectionLabel;
     private TextView doctorSelectionLabel;
     private MaterialButton submitButton;
+    private ScheduleDto selectedSlot;
+    private int slotsRequestVersion;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -65,6 +68,7 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         DateTimePickers.attachTime(this, timeInput);
         reasonInput = findViewById(R.id.input_reason);
         timeLayout = findViewById(R.id.time_layout);
+        timeSpacer = findViewById(R.id.time_spacer);
         scheduleContainer = findViewById(R.id.schedule_container);
         selectionLabel = findViewById(R.id.selection_label);
         doctorSelectionLabel = findViewById(R.id.doctor_selection_label);
@@ -77,13 +81,21 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         findViewById(R.id.btn_custom_time).setVisibility(View.GONE);
 
         findViewById(R.id.btn_view_slots).setOnClickListener(v -> {
+            if (role == null) {
+                UiUtils.toast(this, "Espera mientras se carga tu perfil");
+                return;
+            }
             if (isEmpty(text(dateInput))) {
                 UiUtils.toast(this, "Selecciona primero la fecha de la cita");
                 return;
             }
+            selectedSlot = null;
             timeInput.setText("");
-            timeLayout.setVisibility(View.VISIBLE);
-            findViewById(R.id.btn_custom_time).setVisibility(View.VISIBLE);
+            boolean manualTime = role != Role.PACIENTE;
+            timeLayout.setVisibility(manualTime ? View.VISIBLE : View.GONE);
+            timeSpacer.setVisibility(manualTime ? View.GONE : View.VISIBLE);
+            findViewById(R.id.btn_custom_time).setVisibility(
+                    manualTime ? View.VISIBLE : View.GONE);
             loadSlots();
         });
         findViewById(R.id.btn_custom_time).setOnClickListener(v ->
@@ -103,6 +115,11 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         if (role == Role.PACIENTE) {
             patientId = current.id;
             patientName = value(current.fullName);
+            selectedSlot = null;
+            timeInput.setText("");
+            timeLayout.setVisibility(View.GONE);
+            timeSpacer.setVisibility(View.VISIBLE);
+            findViewById(R.id.btn_custom_time).setVisibility(View.GONE);
             ((TextView) findViewById(R.id.search_hint)).setText("Paso 1: elige al doctor");
             selectionLabel.setText("Paciente: tú mismo");
             selectionLabel.setVisibility(View.VISIBLE);
@@ -263,6 +280,9 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         }
         doctorSelectionLabel.setText("Doctor seleccionado: " + doctorName);
         doctorSelectionLabel.setVisibility(View.VISIBLE);
+        selectedSlot = null;
+        timeInput.setText("");
+        slotsRequestVersion++;
         scheduleContainer.removeAllViews();
     }
 
@@ -271,24 +291,29 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
             UiUtils.toast(this, "Selecciona un doctor primero");
             return;
         }
+        final long requestedDoctorId = doctorId;
         final String date = text(dateInput);
+        final int requestVersion = ++slotsRequestVersion;
         app.runAsync(() -> {
-            List<ScheduleCache> cached = app.getSyncRepository().readSchedules(doctorId);
-            app.runOnMain(() -> renderSlots(forDate(toDtos(cached), date)));
+            List<ScheduleCache> cached = app.getSyncRepository().readSchedules(requestedDoctorId);
+            app.runOnMain(() -> renderSlotsIfCurrent(
+                    requestVersion, requestedDoctorId, date, cached));
         });
         if (!NetworkUtils.isOnline(this)) {
             refreshSyncBanner();
             return;
         }
-        app.getRepository().schedules(doctorId,
+        app.getRepository().schedules(requestedDoctorId,
                 new AppRepository.RepoCallback<List<ScheduleDto>>() {
                     @Override
                     public void onSuccess(List<ScheduleDto> data) {
                         List<ScheduleDto> fresh = data != null ? data : Collections.emptyList();
                         app.runAsync(() -> {
-                            app.getSyncRepository().replaceScheduleCache(doctorId, fresh);
-                            List<ScheduleCache> cached = app.getSyncRepository().readSchedules(doctorId);
-                            app.runOnMain(() -> renderSlots(forDate(toDtos(cached), date)));
+                            app.getSyncRepository().replaceScheduleCache(requestedDoctorId, fresh);
+                            List<ScheduleCache> cached = app.getSyncRepository()
+                                    .readSchedules(requestedDoctorId);
+                            app.runOnMain(() -> renderSlotsIfCurrent(
+                                    requestVersion, requestedDoctorId, date, cached));
                         });
                     }
 
@@ -297,6 +322,15 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
                         handleApiError(message, code);
                     }
                 });
+    }
+
+    private void renderSlotsIfCurrent(int requestVersion, long requestedDoctorId, String date,
+                                      List<ScheduleCache> cached) {
+        if (requestVersion != slotsRequestVersion || requestedDoctorId != doctorId
+                || !date.equals(text(dateInput))) {
+            return;
+        }
+        renderSlots(forDate(toDtos(cached), date, requestedDoctorId));
     }
 
     private List<ScheduleDto> toDtos(List<ScheduleCache> rows) {
@@ -318,11 +352,13 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
         return result;
     }
 
-    /** Sólo se muestran los bloques correspondientes a la fecha elegida. */
-    private List<ScheduleDto> forDate(List<ScheduleDto> slots, String date) {
+    /** Sólo se muestran los bloques del doctor y la fecha elegidos. */
+    private List<ScheduleDto> forDate(List<ScheduleDto> slots, String date, long requestedDoctorId) {
         List<ScheduleDto> result = new java.util.ArrayList<>();
         for (ScheduleDto slot : slots) {
-            if (date.equals(Formats.inputDate(slot.startAt))) {
+            if (slot != null && slot.doctorId == requestedDoctorId
+                    && date.equals(Formats.inputDate(slot.startAt))
+                    && (role != Role.PACIENTE || isAvailable(slot))) {
                 result.add(slot);
             }
         }
@@ -330,10 +366,14 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
     }
 
     private void renderSlots(List<ScheduleDto> slots) {
+        if (selectedSlot != null) {
+            selectedSlot = matchingAvailableSlot(slots, selectedSlot);
+        }
         scheduleContainer.removeAllViews();
         if (slots.isEmpty()) {
-            addEmpty(scheduleContainer,
-                    "No hay horarios publicados para esa fecha. Puedes ingresar otra hora.");
+            addEmpty(scheduleContainer, role == Role.PACIENTE
+                    ? "No hay horarios disponibles para esa fecha."
+                    : "No hay horarios publicados para esa fecha. Puedes ingresar otra hora.");
             return;
         }
         for (ScheduleDto slot : slots) {
@@ -344,7 +384,8 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
             ((TextView) row.findViewById(R.id.slot_time)).setText(
                     Formats.time(slot.startAt) + " - " + Formats.time(slot.endAt));
             TextView badge = row.findViewById(R.id.slot_status);
-            if (isEmpty(slot.status)) {
+            boolean available = isAvailable(slot);
+            if (available) {
                 badge.setText("Disponible");
                 badge.setBackgroundResource(R.drawable.bg_badge_success);
                 badge.setTextColor(getColor(R.color.on_success_container));
@@ -352,16 +393,42 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
                 Statuses.applySchedule(badge, slot.status);
             }
             row.findViewById(R.id.slot_delete).setVisibility(View.GONE);
-            row.setOnClickListener(v -> {
-                dateInput.setText(Formats.inputDate(slot.startAt));
-                timeInput.setText(Formats.inputTime(slot.startAt));
-                UiUtils.toast(AgendarCitaActivity.this, "Horario seleccionado");
-            });
+            if (available) {
+                row.setOnClickListener(v -> {
+                    dateInput.setText(Formats.inputDate(slot.startAt));
+                    if (role != Role.PACIENTE) {
+                        timeInput.setText(Formats.inputTime(slot.startAt));
+                    }
+                    selectedSlot = slot;
+                    UiUtils.toast(AgendarCitaActivity.this, "Horario seleccionado");
+                });
+            } else {
+                row.setClickable(false);
+                row.setFocusable(false);
+            }
             scheduleContainer.addView(row);
         }
     }
 
+    private ScheduleDto matchingAvailableSlot(List<ScheduleDto> slots, ScheduleDto selected) {
+        for (ScheduleDto slot : slots) {
+            if (slot.id == selected.id && slot.startAt == selected.startAt && isAvailable(slot)) {
+                return slot;
+            }
+        }
+        return null;
+    }
+
+    private boolean isAvailable(ScheduleDto slot) {
+        return slot != null && slot.status != null
+                && "DISPONIBLE".equalsIgnoreCase(slot.status.trim());
+    }
+
     private void submit() {
+        if (role == null) {
+            UiUtils.toast(this, "Espera mientras se carga tu perfil");
+            return;
+        }
         if (patientId <= 0L) {
             UiUtils.toast(this, "Selecciona un paciente");
             return;
@@ -375,11 +442,20 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
             UiUtils.toast(this, "Escribe el motivo de la cita");
             return;
         }
-        if (isEmpty(text(timeInput))) {
-            UiUtils.toast(this, "Selecciona un horario o ingresa una hora");
-            return;
+        final long scheduledAt;
+        if (role == Role.PACIENTE) {
+            if (!hasValidSelectedSlot()) {
+                UiUtils.toast(this, "Selecciona un horario disponible");
+                return;
+            }
+            scheduledAt = selectedSlot.startAt;
+        } else {
+            if (isEmpty(text(timeInput))) {
+                UiUtils.toast(this, "Selecciona un horario o ingresa una hora");
+                return;
+            }
+            scheduledAt = Formats.parseDateTime(text(dateInput), text(timeInput));
         }
-        long scheduledAt = Formats.parseDateTime(text(dateInput), text(timeInput));
         if (scheduledAt <= 0L) {
             UiUtils.toast(this, "La fecha o la hora no son válidas");
             return;
@@ -393,6 +469,16 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
                 patientId, staffId, scheduledAt, reason, null, "PENDIENTE");
         submitButton.setEnabled(false);
         app.runAsync(() -> {
+            if (app.getDatabase().appointmentDao().countActiveAt(staffId, scheduledAt) > 0
+                    || app.getDatabase().appointmentDao()
+                    .countActiveForPatientAt(patientId, scheduledAt) > 0) {
+                app.runOnMain(() -> {
+                    submitButton.setEnabled(true);
+                    UiUtils.toast(AgendarCitaActivity.this, "Ese horario ya está ocupado");
+                });
+                return;
+            }
+
             AppointmentCache pending = new AppointmentCache();
             pending.id = app.getSyncRepository().nextLocalAppointmentId();
             pending.patientId = patientId;
@@ -416,6 +502,12 @@ public class AgendarCitaActivity extends BaseAuthenticatedActivity {
                 finish();
             });
         });
+    }
+
+    private boolean hasValidSelectedSlot() {
+        return selectedSlot != null && selectedSlot.startAt > 0L && isAvailable(selectedSlot)
+                && selectedSlot.doctorId == doctorId && selectedSlot.doctorId == staffId
+                && text(dateInput).equals(Formats.inputDate(selectedSlot.startAt));
     }
 
     private void addEmpty(LinearLayout container, String message) {

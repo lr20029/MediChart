@@ -8,6 +8,10 @@
 -- con spring.jpa.hibernate.ddl-auto=update.
 -- No insertar hashes bcrypt a mano: el componente DataSeeder crea los usuarios
 -- de demostracion con PasswordEncoder al arrancar (solo si la tabla esta vacia).
+-- El complemento clinico usa client_op_id estables y busquedas previas: puede
+-- ejecutarse sobre una base existente sin borrar, actualizar ni duplicar datos.
+-- Hibernate tambien agrega `appointment_id` a medichart_medical_records en las
+-- bases anteriores al vinculo entre registros y citas; no hace falta un ALTER.
 --
 -- Al actualizar una base de datos creada antes de la columna `authorized`:
 --   UPDATE medichart_lab_orders SET authorized = 1;
@@ -27,6 +31,31 @@ CREATE DATABASE IF NOT EXISTS DBMediChart
   COLLATE utf8mb4_unicode_ci;
 
 USE DBMediChart;
+
+-- Migracion no destructiva de estados historicos. DataSeeder la ejecuta tambien
+-- al arrancar, por lo que estos UPDATE son idempotentes y este bloque solo sirve
+-- para actualizar una base sin iniciar la aplicacion. No se elimina ninguna cita:
+-- se conservan sus ids y sus registros clinicos asociados.
+--   COMPLETADA -> FINALIZADA (hubo atencion)
+--   NO_ASISTIO -> CANCELADA  (no hubo atencion)
+-- El bloque verifica que la tabla exista para poder ejecutar el script completo
+-- tambien en una instalacion nueva, donde Hibernate crea el esquema al arrancar.
+SET @appointments_exist = (
+  SELECT COUNT(*) FROM information_schema.tables
+  WHERE table_schema = 'DBMediChart' AND table_name = 'medichart_appointments'
+);
+SET @migrate_status = IF(@appointments_exist > 0,
+  'UPDATE medichart_appointments SET status = ''FINALIZADA'' WHERE status = ''COMPLETADA''',
+  'SELECT 1');
+PREPARE migrate_status_stmt FROM @migrate_status;
+EXECUTE migrate_status_stmt;
+DEALLOCATE PREPARE migrate_status_stmt;
+SET @migrate_status = IF(@appointments_exist > 0,
+  'UPDATE medichart_appointments SET status = ''CANCELADA'' WHERE status = ''NO_ASISTIO''',
+  'SELECT 1');
+PREPARE migrate_status_stmt FROM @migrate_status;
+EXECUTE migrate_status_stmt;
+DEALLOCATE PREPARE migrate_status_stmt;
 
 -- Opcional: si se prefiere crear el esquema manualmente en vez de usar ddl-auto,
 -- descomentar este bloque (DataSeeder sigue siendo responsable de los datos):

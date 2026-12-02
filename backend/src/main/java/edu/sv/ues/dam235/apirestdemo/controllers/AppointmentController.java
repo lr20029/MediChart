@@ -5,6 +5,7 @@ import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentCreateDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentRescheduleDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentStatsDTO;
+import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentStatusDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.NextAppointmentDTO;
 import edu.sv.ues.dam235.apirestdemo.services.AppointmentServices;
 import lombok.extern.slf4j.Slf4j;
@@ -99,6 +100,19 @@ public class AppointmentController {
         }
     }
 
+    @PutMapping("/{id}/status")
+    public ResponseEntity<AppointmentDTO> updateStatus(@PathVariable Integer id,
+                                                       @RequestBody AppointmentStatusDTO request) {
+        try {
+            return ResponseEntity.ok(appointmentServices.updateStatus(id, request));
+        } catch (ResponseStatusException e) {
+            throw e; // 400/403/404/409 must keep the JSON message from ApiExceptionHandler.
+        } catch (Exception e) {
+            log.error("Update appointment status error", e);
+            return ResponseEntity.status(500).build();
+        }
+    }
+
     @PutMapping("/{id}/reschedule")
     public ResponseEntity<AppointmentDTO> reschedule(@PathVariable Integer id,
                                                      @RequestBody AppointmentRescheduleDTO request) {
@@ -124,6 +138,8 @@ public class AppointmentController {
                 return ResponseEntity.status(404).build();
             }
             return ResponseEntity.ok(cancelled);
+        } catch (ResponseStatusException e) {
+            throw e; // 403/409 must keep the JSON message from ApiExceptionHandler.
         } catch (Exception e) {
             log.error("Cancel appointment error", e);
             return ResponseEntity.status(500).build();

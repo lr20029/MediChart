@@ -33,6 +33,7 @@ public final class Router {
 
     public static final int NAV_NONE = 0;
     public static final String EXTRA_TITLE = "extra_title";
+    public static final String EXTRA_FORCE_ONLINE = "extra_force_online";
     public static final String EXTRA_DESCRIPTION = "extra_description";
     public static final String EXTRA_NAV_ID = "extra_nav_id";
     public static final String EXTRA_PATIENT_ID = "extra_patient_id";
@@ -82,8 +83,13 @@ public final class Router {
     }
 
     public static void openLogin(Context context) {
+        openLogin(context, false);
+    }
+
+    public static void openLogin(Context context, boolean forceOnline) {
         Intent intent = new Intent(context, LoginActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        intent.putExtra(EXTRA_FORCE_ONLINE, forceOnline);
         context.startActivity(intent);
     }
 
@@ -110,9 +116,15 @@ public final class Router {
     }
 
     public static void openPatientDetail(Activity activity, long patientId, String patientName) {
+        openPatientDetail(activity, patientId, patientName, 0L);
+    }
+
+    public static void openPatientDetail(Activity activity, long patientId, String patientName,
+                                         long appointmentId) {
         Intent intent = new Intent(activity, PatientDetailActivity.class);
         intent.putExtra(EXTRA_PATIENT_ID, patientId);
         intent.putExtra(EXTRA_PATIENT_NAME, patientName);
+        intent.putExtra(EXTRA_APPOINTMENT_ID, appointmentId);
         activity.startActivity(intent);
     }
 
@@ -145,11 +157,18 @@ public final class Router {
 
     public static void openMedicalRecordForm(Activity activity, long patientId,
                                              String patientName, String recordType) {
+        openMedicalRecordForm(activity, patientId, patientName, recordType, 0L);
+    }
+
+    public static void openMedicalRecordForm(Activity activity, long patientId,
+                                             String patientName, String recordType,
+                                             long appointmentId) {
         Intent intent = new Intent(activity, MedicalRecordFormActivity.class);
         intent.putExtra(EXTRA_PATIENT_ID, patientId);
         intent.putExtra(EXTRA_PATIENT_NAME, patientName);
         intent.putExtra(EXTRA_ALLOW_ALL_TYPES, true);
         intent.putExtra(EXTRA_RECORD_TYPE, recordType);
+        intent.putExtra(EXTRA_APPOINTMENT_ID, appointmentId);
         activity.startActivity(intent);
     }
 

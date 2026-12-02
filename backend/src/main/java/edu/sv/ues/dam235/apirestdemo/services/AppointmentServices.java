@@ -5,6 +5,7 @@ import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentCreateDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentRescheduleDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentStatsDTO;
+import edu.sv.ues.dam235.apirestdemo.dtos.AppointmentStatusDTO;
 import edu.sv.ues.dam235.apirestdemo.dtos.NextAppointmentDTO;
 
 import java.util.List;
@@ -22,6 +23,8 @@ public interface AppointmentServices {
     AppointmentStatsDTO counts(Integer staffId, long from, long to, Integer patientId);
 
     AppointmentDTO create(AppointmentCreateDTO request, String clientOpId);
+
+    AppointmentDTO updateStatus(Integer id, AppointmentStatusDTO request);
 
     /** Returns null when the appointment does not exist. */
     AppointmentDTO cancel(Integer id);

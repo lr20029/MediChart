@@ -41,7 +41,9 @@ public class LoginActivity extends AppCompatActivity {
         app = MediChartApp.get(this);
         setContentView(R.layout.activity_login);
         bindViews();
-        if (app.getSession().isLoggedIn()) {
+        boolean forceOnline = getIntent().getBooleanExtra(
+                Router.EXTRA_FORCE_ONLINE, false);
+        if (!forceOnline && app.getSession().isLoggedIn()) {
             resumeSession();
         }
     }
@@ -191,7 +193,7 @@ public class LoginActivity extends AppCompatActivity {
                 }
                 app.runAsync(() -> app.getSyncRepository()
                         .savePasswordHash(cached.email, password));
-                app.getSession().clearTokens();
+                // Conserva JWT/refresh ya emitidos para poder sincronizar al volver la red.
                 app.getSession().save(cached.id);
                 app.getSession().saveUserRole(cached.role);
                 UiUtils.toast(this, "Sesión iniciada con datos guardados");

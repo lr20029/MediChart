@@ -16,6 +16,7 @@ import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentRescheduleRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentStatsDto;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentStatusRequest;
 import sv.edu.ues.medichart.data.remote.dto.AuthResponse;
 import sv.edu.ues.medichart.data.remote.dto.LabAuthorizeRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderCreateRequest;
@@ -114,6 +115,10 @@ public interface ApiService {
     @PUT("appointments/{id}/reschedule")
     Call<AppointmentDto> rescheduleAppointment(@Path("id") long id,
                                                @Body AppointmentRescheduleRequest request);
+
+    @PUT("appointments/{id}/status")
+    Call<AppointmentDto> updateAppointmentStatus(@Path("id") long id,
+                                                 @Body AppointmentStatusRequest request);
 
     @POST("appointments/{id}/cancel")
     Call<AppointmentDto> cancelAppointment(@Path("id") long id);

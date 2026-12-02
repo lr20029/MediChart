@@ -30,6 +30,7 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
     private Role role;
     private boolean allowAllTypes;
     private boolean openFormDirectly;
+    private boolean reloadRecordsOnResume;
     private long targetPatientId;
     private String targetPatientName = "";
     private LinearLayout searchResults;
@@ -55,6 +56,18 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
         selectionLabel = findViewById(R.id.selection_label);
 
         loadUser(this::bindUser);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (reloadRecordsOnResume) {
+            reloadRecordsOnResume = false;
+            if (targetPatientId > 0L) {
+                loadRecords();
+                refreshSyncBanner();
+            }
+        }
     }
 
     private void bindUser(UserDto current) {
@@ -123,7 +136,10 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
         selectionLabel.setText("Paciente seleccionado: " + name);
         selectionLabel.setVisibility(View.VISIBLE);
         searchResults.removeAllViews();
+        findViewById(R.id.btn_new_record).setVisibility(
+                role == Role.DOCTOR || role == Role.ENFERMERO ? View.VISIBLE : View.GONE);
         if (openFormDirectly) {
+            openFormDirectly = false; // sólo abre automáticamente la primera vez
             openForm();
         } else {
             loadRecords();
@@ -135,6 +151,7 @@ public class HistorialMedicoActivity extends BaseAuthenticatedActivity {
             UiUtils.toast(this, "Selecciona un paciente primero");
             return;
         }
+        reloadRecordsOnResume = true;
         Router.openMedicalRecordForm(this, targetPatientId, targetPatientName, allowAllTypes);
     }
 

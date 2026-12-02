@@ -33,9 +33,11 @@ MariaDB, Java 17, Lombok. The Java package remains `edu.sv.ues.dam235.apirestdem
 
    The server listens on port **8085** with context path **/api/v1/medichart**.
 
-3. On first start, `DataSeeder` fills an empty database with 13 users, 10 appointments,
-   27 lab orders (all authorized), 10 medical records and 6 schedule slots. It does nothing when
-   `medichart_users` already has rows.
+3. On first start, `DataSeeder` fills an empty database with 13 users, 13 appointments,
+   27 lab orders (all authorized), 13 medical records and 9 schedule slots. Existing databases
+   receive only missing clinical workflow fixtures with stable idempotency keys; no rows are
+   deleted or overwritten. It also normalizes legacy appointment statuses
+   (`COMPLETADA → FINALIZADA`, `NO_ASISTIO → CANCELADA`) keeping the same ids.
 
 ## Base URL
 
@@ -87,9 +89,11 @@ All paths below are relative to the base URL.
 | GET | `/appointments/agenda` | yes | `?staffId=&from=&to=` (epoch millis) | `200` array of `{id,scheduledAt,patientName,reason,status}` |
 | GET | `/appointments/next` | yes | `?patientId=&from=` (epoch millis) | `200` `{id,scheduledAt,doctorName,specialty,place,status}` or `204` |
 | GET | `/appointments/counts` | yes | `?staffId=&from=&to=&patientId=` | `200` `{total,pending,patientTotal}`; missing params count as `0` |
-| POST | `/appointments` | any role except `LABORATORIO` | `AppointmentCreateDTO`, optional `X-Idempotency-Key` | `201 APPOINTMENT_DTO`; `409` on double-booking; `403` for labs; replays return the original row |
-| POST | `/appointments/{id}/cancel` | yes | — | `200` updated appointment JSON (`CANCELADA`); `404` if absent |
-| GET | `/medical-records?patientId=&type=` | `PACIENTE`, `DOCTOR`, `ENFERMERO` | both optional | `200` array of `MEDICAL_RECORD_DTO`, newest first |
+| POST | `/appointments` | any role except `LABORATORIO` | `AppointmentCreateDTO`, optional `X-Idempotency-Key` | `201 APPOINTMENT_DTO` in `PENDIENTE`; `409` on double-booking/unavailable slot; patients must use a published available slot; replays return the original row |
+| PUT | `/appointments/{id}/reschedule` | related user | `AppointmentRescheduleDTO` | `200 APPOINTMENT_DTO`; patients must use a published available slot; `400/403/404/409` on invalid requests |
+| PUT | `/appointments/{id}/status` | assigned `DOCTOR` or `ENFERMERO` | `{"status":"CONFIRMADA"}` or `{"status":"FINALIZADA"}` | `200 APPOINTMENT_DTO`; only `PENDIENTE → CONFIRMADA → FINALIZADA`; same-state retries are idempotent |
+| POST | `/appointments/{id}/cancel` | related patient/staff | — | `200` updated appointment JSON (`CANCELADA`); `404` if absent; `409` if finalized |
+| GET | `/medical-records?patientId=&type=` | `PACIENTE`, `DOCTOR`, `ENFERMERO` | both optional; patients are always restricted to their own id | `200` array of `MEDICAL_RECORD_DTO`, newest first |
 | POST | `/medical-records` | `DOCTOR`, `ENFERMERO` | `MEDICAL_RECORD_CREATE`, optional `X-Idempotency-Key` | `201 MEDICAL_RECORD_DTO`; `403` for patients/labs; `400` for invalid type; replays return the original row |
 | DELETE | `/medical-records/{id}` | `DOCTOR` | — | `204`; `403` otherwise; `404` if missing |
 | GET | `/schedules?doctorId=` | `DOCTOR` | optional | `200` array of `SCHEDULE_DTO`, `startAt` ASC |
@@ -144,12 +148,14 @@ and `specialty` case-insensitively.
 
 `APPOINTMENT_DTO` = `{id,patientId,staffId,scheduledAt,patientName,staffName,specialty,reason,place,status}`.
 
-`MEDICAL_RECORD_DTO` = `{id,patientId,patientName,createdById,createdByName,type,title,description,bloodPressure,temperature,heartRate,symptoms,notes,diagnosis,prescription,createdAt}`.
+`MEDICAL_RECORD_DTO` = `{id,patientId,patientName,appointmentId,createdById,createdByName,type,title,description,bloodPressure,temperature,heartRate,symptoms,notes,diagnosis,prescription,createdAt}`.
 
-`MEDICAL_RECORD_CREATE` = `{patientId,type,title,description,bloodPressure,temperature,heartRate,symptoms,notes,diagnosis,prescription}`.
+`MEDICAL_RECORD_CREATE` = `{patientId,appointmentId,type,title,description,bloodPressure,temperature,heartRate,symptoms,notes,diagnosis,prescription}`.
 `createdAt` is assigned by the server. Valid `type` values: `VISITA`, `DIAGNOSTICO`, `RECETA`,
-`VACUNA`, `ANTECEDENTE`. `ENFERMERO` may only create `VISITA` entries and their `diagnosis` and
-`prescription` are always returned as `null`. Only `DOCTOR` can delete records.
+`VACUNA`, `ANTECEDENTE`. `title` is required; visits require description or symptoms, diagnoses
+require `diagnosis`, and prescriptions require `prescription`. `ENFERMERO` may only create
+`VISITA` entries and their `diagnosis` and `prescription` are always returned as `null`. Only
+`DOCTOR` can delete records.
 
 `SCHEDULE_DTO` = `{id,doctorId,doctorName,startAt,endAt,status,updatedAt}` (`status` is `DISPONIBLE`).
 
@@ -157,9 +163,16 @@ and `specialty` case-insensitively.
 
 Status vocabularies:
 
-- Appointments: `CONFIRMADA`, `PENDIENTE`, `FINALIZADA`, `COMPLETADA`, `CANCELADA`, `NO_ASISTIO`.
-  Only `CONFIRMADA` is returned by `appointments/next`. `CANCELADA` appointments do not block
-  double-booking checks.
+- Appointments: the supported workflow is `PENDIENTE → CONFIRMADA → FINALIZADA`, with
+  `CANCELADA` for cancelled appointments. Only the assigned professional (`DOCTOR` or
+  `ENFERMERO`) can confirm or finalize; patients only read the status. On startup
+  `DataSeeder` migrates legacy `COMPLETADA` to `FINALIZADA` and `NO_ASISTIO` to
+  `CANCELADA` without deleting rows, and no new transition to those legacy values is
+  exposed. Only `CONFIRMADA` is returned by `appointments/next`. `CANCELADA`
+  appointments do not block double-booking checks.
+- `create` and `reschedule` take a pessimistic write lock on the schedule slot that
+  contains the target time, so two simultaneous bookings on the same professional wait
+  for each other and the second receives `409` instead of duplicating the slot.
 - Lab orders: `PENDIENTE`, `EN_PROCESO`, `LISTO`, `DISPONIBLE`.
 - Medical records: `VISITA`, `DIAGNOSTICO`, `RECETA`, `VACUNA`, `ANTECEDENTE`.
 
@@ -206,9 +219,10 @@ All seeded users share password **`123456`**.
 | `lab.sur@medichart.com` | LABORATORIO | Laboratorio Sur |
 
 Seed highlights: the main doctor has 3 appointments today (2 pending), the nurse has 3 tasks
-today (2 pending), the lab has 14 `PENDIENTE` + 5 `EN_PROCESO` orders (9 created in the last 7
-days), 10 medical records covering all five types, and 6 availability slots for
-`doctor@medichart.com` (today/tomorrow).
+today (2 pending), and the lab has 14 `PENDIENTE` + 5 `EN_PROCESO` orders (9 created in the last
+7 days). The dataset also includes 13 medical records and 9 schedule slots. The idempotent
+clinical complement links a visit, diagnosis and prescription to a finalized appointment and
+adds pending, confirmed and available examples without modifying existing rows.
 
 ## Notes / caveats
 

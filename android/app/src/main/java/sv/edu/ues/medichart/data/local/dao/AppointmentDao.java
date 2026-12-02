@@ -37,6 +37,10 @@ public abstract class AppointmentDao {
             + "WHERE staffId = :staffId AND scheduledAt = :at AND status != 'CANCELADA'")
     public abstract int countActiveAt(long staffId, long at);
 
+    @Query("SELECT COUNT(*) FROM appointment_cache "
+            + "WHERE patientId = :patientId AND scheduledAt = :at AND status != 'CANCELADA'")
+    public abstract int countActiveForPatientAt(long patientId, long at);
+
     @Query("DELETE FROM appointment_cache WHERE id = :id")
     public abstract void deleteById(long id);
 

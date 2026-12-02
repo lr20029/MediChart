@@ -76,6 +76,15 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.appointments.RescheduleActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ui.doctor.PatientDetailActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.doctor.ScheduleActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />

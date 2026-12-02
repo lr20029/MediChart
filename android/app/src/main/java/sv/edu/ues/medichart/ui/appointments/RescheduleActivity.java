@@ -20,10 +20,12 @@ import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentRescheduleRequest;
 import sv.edu.ues.medichart.data.remote.dto.ScheduleDto;
+import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.DateTimePickers;
 import sv.edu.ues.medichart.util.Formats;
 import sv.edu.ues.medichart.util.NetworkUtils;
+import sv.edu.ues.medichart.util.Role;
 import sv.edu.ues.medichart.util.Router;
 import sv.edu.ues.medichart.util.Statuses;
 import sv.edu.ues.medichart.util.UiUtils;
@@ -43,6 +45,9 @@ public class RescheduleActivity extends BaseAuthenticatedActivity {
     private EditText reasonInput;
     private View timeLayout;
     private LinearLayout scheduleContainer;
+    private Role role;
+    private ScheduleDto selectedSlot;
+    private int slotsRequestVersion;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -79,18 +84,36 @@ public class RescheduleActivity extends BaseAuthenticatedActivity {
                         + "\nFecha actual: " + Formats.shortDate(oldAt) + " " + Formats.time(oldAt));
 
         findViewById(R.id.btn_view_slots).setOnClickListener(v -> {
+            if (role == null) {
+                UiUtils.toast(this, "Espera mientras se carga tu perfil");
+                return;
+            }
             if (isEmpty(text(dateInput))) {
                 UiUtils.toast(this, "Selecciona primero la fecha");
                 return;
             }
+            selectedSlot = null;
             timeInput.setText("");
-            timeLayout.setVisibility(View.VISIBLE);
-            findViewById(R.id.btn_custom_time).setVisibility(View.VISIBLE);
+            boolean manualTime = role != Role.PACIENTE;
+            timeLayout.setVisibility(manualTime ? View.VISIBLE : View.GONE);
+            findViewById(R.id.btn_custom_time).setVisibility(
+                    manualTime ? View.VISIBLE : View.GONE);
             loadSlots();
         });
         findViewById(R.id.btn_custom_time).setOnClickListener(v ->
                 DateTimePickers.showTime(this, timeInput));
         ((MaterialButton) findViewById(R.id.btn_submit)).setOnClickListener(v -> submit());
+        loadUser(this::bindUser);
+    }
+
+    private void bindUser(UserDto current) {
+        role = Role.from(current.role);
+        if (role == Role.PACIENTE) {
+            selectedSlot = null;
+            timeInput.setText("");
+            timeLayout.setVisibility(View.GONE);
+            findViewById(R.id.btn_custom_time).setVisibility(View.GONE);
+        }
     }
 
     private void loadSlots() {
@@ -98,31 +121,42 @@ public class RescheduleActivity extends BaseAuthenticatedActivity {
             UiUtils.toast(this, "No se identificó el doctor de la cita");
             return;
         }
+        final long requestedStaffId = staffId;
         final String date = text(dateInput);
+        final int requestVersion = ++slotsRequestVersion;
         app.runAsync(() -> {
-            List<ScheduleCache> cached = app.getSyncRepository().readSchedules(staffId);
-            app.runOnMain(() -> renderSlots(forDate(toDtos(cached), date)));
+            List<ScheduleCache> cached = app.getSyncRepository().readSchedules(requestedStaffId);
+            app.runOnMain(() -> renderSlotsIfCurrent(requestVersion, date, cached));
         });
         if (!NetworkUtils.isOnline(this)) {
             refreshSyncBanner();
             return;
         }
-        app.getRepository().schedules(staffId, new AppRepository.RepoCallback<List<ScheduleDto>>() {
-            @Override
-            public void onSuccess(List<ScheduleDto> data) {
-                List<ScheduleDto> fresh = data != null ? data : Collections.emptyList();
-                app.runAsync(() -> {
-                    app.getSyncRepository().replaceScheduleCache(staffId, fresh);
-                    List<ScheduleCache> cached = app.getSyncRepository().readSchedules(staffId);
-                    app.runOnMain(() -> renderSlots(forDate(toDtos(cached), date)));
-                });
-            }
+        app.getRepository().schedules(requestedStaffId,
+                new AppRepository.RepoCallback<List<ScheduleDto>>() {
+                    @Override
+                    public void onSuccess(List<ScheduleDto> data) {
+                        List<ScheduleDto> fresh = data != null ? data : Collections.emptyList();
+                        app.runAsync(() -> {
+                            app.getSyncRepository().replaceScheduleCache(requestedStaffId, fresh);
+                            List<ScheduleCache> cached = app.getSyncRepository()
+                                    .readSchedules(requestedStaffId);
+                            app.runOnMain(() -> renderSlotsIfCurrent(requestVersion, date, cached));
+                        });
+                    }
 
-            @Override
-            public void onError(String message, int code) {
-                handleApiError(message, code);
-            }
-        });
+                    @Override
+                    public void onError(String message, int code) {
+                        handleApiError(message, code);
+                    }
+                });
+    }
+
+    private void renderSlotsIfCurrent(int requestVersion, String date, List<ScheduleCache> cached) {
+        if (requestVersion != slotsRequestVersion || !date.equals(text(dateInput))) {
+            return;
+        }
+        renderSlots(forDate(toDtos(cached), date, staffId));
     }
 
     private List<ScheduleDto> toDtos(List<ScheduleCache> rows) {
@@ -144,10 +178,12 @@ public class RescheduleActivity extends BaseAuthenticatedActivity {
         return result;
     }
 
-    private List<ScheduleDto> forDate(List<ScheduleDto> slots, String date) {
+    private List<ScheduleDto> forDate(List<ScheduleDto> slots, String date, long requestedStaffId) {
         List<ScheduleDto> result = new java.util.ArrayList<>();
         for (ScheduleDto slot : slots) {
-            if (date.equals(Formats.inputDate(slot.startAt))) {
+            if (slot != null && slot.doctorId == requestedStaffId
+                    && date.equals(Formats.inputDate(slot.startAt))
+                    && (role != Role.PACIENTE || isAvailable(slot))) {
                 result.add(slot);
             }
         }
@@ -155,10 +191,14 @@ public class RescheduleActivity extends BaseAuthenticatedActivity {
     }
 
     private void renderSlots(List<ScheduleDto> slots) {
+        if (selectedSlot != null) {
+            selectedSlot = matchingAvailableSlot(slots, selectedSlot);
+        }
         scheduleContainer.removeAllViews();
         if (slots.isEmpty()) {
-            addEmpty(scheduleContainer,
-                    "No hay horarios publicados para esa fecha. Puedes ingresar otra hora.");
+            addEmpty(scheduleContainer, role == Role.PACIENTE
+                    ? "No hay horarios disponibles para esa fecha."
+                    : "No hay horarios publicados para esa fecha. Puedes ingresar otra hora.");
             return;
         }
         for (ScheduleDto slot : slots) {
@@ -169,7 +209,8 @@ public class RescheduleActivity extends BaseAuthenticatedActivity {
             ((TextView) row.findViewById(R.id.slot_time)).setText(
                     Formats.time(slot.startAt) + " - " + Formats.time(slot.endAt));
             TextView badge = row.findViewById(R.id.slot_status);
-            if (isEmpty(slot.status)) {
+            boolean available = isAvailable(slot);
+            if (available) {
                 badge.setText("Disponible");
                 badge.setBackgroundResource(R.drawable.bg_badge_success);
                 badge.setTextColor(getColor(R.color.on_success_container));
@@ -177,25 +218,60 @@ public class RescheduleActivity extends BaseAuthenticatedActivity {
                 Statuses.applySchedule(badge, slot.status);
             }
             row.findViewById(R.id.slot_delete).setVisibility(View.GONE);
-            row.setOnClickListener(v -> {
-                dateInput.setText(Formats.inputDate(slot.startAt));
-                timeInput.setText(Formats.inputTime(slot.startAt));
-                UiUtils.toast(RescheduleActivity.this, "Horario seleccionado");
-            });
+            if (available) {
+                row.setOnClickListener(v -> {
+                    dateInput.setText(Formats.inputDate(slot.startAt));
+                    if (role != Role.PACIENTE) {
+                        timeInput.setText(Formats.inputTime(slot.startAt));
+                    }
+                    selectedSlot = slot;
+                    UiUtils.toast(RescheduleActivity.this, "Horario seleccionado");
+                });
+            } else {
+                row.setClickable(false);
+                row.setFocusable(false);
+            }
             scheduleContainer.addView(row);
         }
     }
 
+    private ScheduleDto matchingAvailableSlot(List<ScheduleDto> slots, ScheduleDto selected) {
+        for (ScheduleDto slot : slots) {
+            if (slot.id == selected.id && slot.startAt == selected.startAt && isAvailable(slot)) {
+                return slot;
+            }
+        }
+        return null;
+    }
+
+    private boolean isAvailable(ScheduleDto slot) {
+        return slot != null && slot.status != null
+                && "DISPONIBLE".equalsIgnoreCase(slot.status.trim());
+    }
+
     private void submit() {
+        if (role == null) {
+            UiUtils.toast(this, "Espera mientras se carga tu perfil");
+            return;
+        }
         if (appointmentId <= 0L || staffId <= 0L) {
             UiUtils.toast(this, "No se identificó la cita");
             return;
         }
-        if (isEmpty(text(timeInput))) {
-            UiUtils.toast(this, "Selecciona un horario o ingresa una hora");
-            return;
+        final long newAt;
+        if (role == Role.PACIENTE) {
+            if (!hasValidSelectedSlot()) {
+                UiUtils.toast(this, "Selecciona un horario disponible");
+                return;
+            }
+            newAt = selectedSlot.startAt;
+        } else {
+            if (isEmpty(text(timeInput))) {
+                UiUtils.toast(this, "Selecciona un horario o ingresa una hora");
+                return;
+            }
+            newAt = Formats.parseDateTime(text(dateInput), text(timeInput));
         }
-        final long newAt = Formats.parseDateTime(text(dateInput), text(timeInput));
         if (newAt <= 0L || newAt <= System.currentTimeMillis()) {
             UiUtils.toast(this, "La nueva fecha y hora deben ser futuras");
             return;
@@ -203,10 +279,14 @@ public class RescheduleActivity extends BaseAuthenticatedActivity {
         final String newReason = isEmpty(text(reasonInput)) ? reason : text(reasonInput);
 
         app.runAsync(() -> {
-            // Un horario ocupado por otra cita vigente no puede elegirse.
+            // Un horario ocupado por otra cita vigente no puede elegirse:
+            // sólo bloquea la misma profesional o el mismo paciente a la misma hora.
             for (AppointmentCache other : app.getDatabase().appointmentDao()
                     .list(null, null, newAt, newAt)) {
-                if (other.id != appointmentId && !"CANCELADA".equalsIgnoreCase(value(other.status))) {
+                boolean active = !"CANCELADA".equalsIgnoreCase(value(other.status));
+                boolean sameProfessional = other.staffId == staffId;
+                boolean samePatient = other.patientId == patientId;
+                if (other.id != appointmentId && active && (sameProfessional || samePatient)) {
                     app.runOnMain(() -> UiUtils.toast(
                             RescheduleActivity.this, "Ese horario ya está ocupado"));
                     return;
@@ -260,6 +340,12 @@ public class RescheduleActivity extends BaseAuthenticatedActivity {
                 finish();
             });
         });
+    }
+
+    private boolean hasValidSelectedSlot() {
+        return selectedSlot != null && selectedSlot.startAt > 0L && isAvailable(selectedSlot)
+                && selectedSlot.doctorId == staffId
+                && text(dateInput).equals(Formats.inputDate(selectedSlot.startAt));
     }
 
     private void addEmpty(LinearLayout container, String message) {

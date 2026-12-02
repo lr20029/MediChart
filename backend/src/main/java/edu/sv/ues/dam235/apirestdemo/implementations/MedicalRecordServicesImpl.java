@@ -44,18 +44,11 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
     @Override
     public List<MedicalRecordDTO> list(Integer patientId, String type) {
         String role = currentUser.role();
-        Integer effectivePatientId = patientId;
+        Integer effectivePatientId = "PACIENTE".equals(role) ? currentUser.id() : patientId;
         if (effectivePatientId == null) {
-            if ("PACIENTE".equals(role)) {
-                effectivePatientId = currentUser.id();
-            } else {
-                return List.of(); // staff must name the patient explicitly
-            }
+            return List.of(); // staff must name the patient explicitly
         }
         Integer resolvedPatientId = effectivePatientId; // effectively final for the lambda below
-        if (resolvedPatientId == null) {
-            return List.of();
-        }
         String wantedType = type == null || type.isBlank() ? null : type.trim().toUpperCase(Locale.ROOT);
 
         return medicalRecordRepository.findAll(Sort.by(Sort.Direction.DESC, "createdAt")).stream()
@@ -83,6 +76,9 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
             }
         }
 
+        if (isBlank(request.getTitle())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "El título es obligatorio");
+        }
         String type = normalizeType(request.getType());
         if (type == null || !VALID_TYPES.contains(type)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -105,6 +101,14 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
         if ("VISITA".equals(type) && isBlank(request.getDescription()) && isBlank(request.getSymptoms())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Escribe una descripción o los síntomas de la visita");
+        }
+        if ("DIAGNOSTICO".equals(type) && isBlank(request.getDiagnosis())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "El diagnóstico es obligatorio");
+        }
+        if ("RECETA".equals(type) && isBlank(request.getPrescription())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "La prescripción es obligatoria");
         }
 
         MedicalRecord record = new MedicalRecord();
@@ -213,7 +217,7 @@ public class MedicalRecordServicesImpl implements MedicalRecordServices {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "La temperatura debe ser un número entre 30 y 45");
             }
-            if (value < 30 || value > 45) {
+            if (!Double.isFinite(value) || value < 30 || value > 45) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "La temperatura debe ser un número entre 30 y 45");
             }

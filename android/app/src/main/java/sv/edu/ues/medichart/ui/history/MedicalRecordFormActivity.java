@@ -78,7 +78,12 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
                 android.R.layout.simple_spinner_item, LABELS);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         typeSpinner.setAdapter(adapter);
-        if (recordType != null && !recordType.trim().isEmpty()) {
+        if (!allowAllTypes) {
+            typeSpinner.setSelection(0);
+            typeSpinner.setEnabled(false);
+            findViewById(R.id.layout_diagnosis).setVisibility(View.GONE);
+            findViewById(R.id.layout_prescription).setVisibility(View.GONE);
+        } else if (recordType != null && !recordType.trim().isEmpty()) {
             for (int i = 0; i < TYPES.length; i++) {
                 if (TYPES[i].equalsIgnoreCase(recordType)) {
                     typeSpinner.setSelection(i);
@@ -86,11 +91,6 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
                 }
             }
             typeSpinner.setEnabled(false);
-        } else if (!allowAllTypes) {
-            typeSpinner.setSelection(0);
-            typeSpinner.setEnabled(false);
-            findViewById(R.id.layout_diagnosis).setVisibility(View.GONE);
-            findViewById(R.id.layout_prescription).setVisibility(View.GONE);
         }
 
         titleInput = findViewById(R.id.input_title);
@@ -129,11 +129,13 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
                 if (isFinishing()) {
                     return;
                 }
+                appointmentIds.clear();
+                appointmentIds.addAll(ids);
                 ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
                         android.R.layout.simple_spinner_item, options);
                 adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
                 appointmentSpinner.setAdapter(adapter);
-                int preselect = ids.indexOf(appointmentId);
+                int preselect = appointmentIds.indexOf(appointmentId);
                 appointmentSpinner.setSelection(preselect >= 0 ? preselect : 0);
             });
         });
@@ -165,6 +167,14 @@ public class MedicalRecordFormActivity extends BaseAuthenticatedActivity {
         if ("VISITA".equals(type)
                 && text(descriptionInput).isEmpty() && text(symptomsInput).isEmpty()) {
             UiUtils.toast(this, "Escribe una descripción o los síntomas de la visita");
+            return;
+        }
+        if ("DIAGNOSTICO".equals(type) && text(diagnosisInput).isEmpty()) {
+            UiUtils.toast(this, "Escribe el diagnóstico");
+            return;
+        }
+        if ("RECETA".equals(type) && text(prescriptionInput).isEmpty()) {
+            UiUtils.toast(this, "Escribe la receta");
             return;
         }
 

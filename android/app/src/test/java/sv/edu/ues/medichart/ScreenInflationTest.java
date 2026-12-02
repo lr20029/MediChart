@@ -36,6 +36,8 @@ public class ScreenInflationTest {
             R.layout.activity_medical_record_form,
             R.layout.activity_agenda,
             R.layout.activity_agendar_cita,
+            R.layout.activity_reschedule,
+            R.layout.activity_patient_detail,
             R.layout.activity_schedule,
             R.layout.activity_lab_orders,
             R.layout.activity_lab_order_detail,

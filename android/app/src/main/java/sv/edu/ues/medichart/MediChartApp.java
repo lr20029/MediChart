@@ -2,6 +2,9 @@ package sv.edu.ues.medichart;
 
 import android.app.Application;
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -43,6 +46,20 @@ public class MediChartApp extends Application {
     private AppRepository repository;
     private AppDatabase database;
     private SyncRepository syncRepository;
+    private ConnectivityManager connectivityManager;
+    private final ConnectivityManager.NetworkCallback networkCallback =
+            new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    scheduleSync();
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network,
+                                                  NetworkCapabilities networkCapabilities) {
+                    scheduleSync();
+                }
+            };
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -58,6 +75,10 @@ public class MediChartApp extends Application {
                         AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
                 .build();
         syncRepository = new SyncRepository(this, database);
+        connectivityManager = getSystemService(ConnectivityManager.class);
+        if (connectivityManager != null) {
+            connectivityManager.registerDefaultNetworkCallback(networkCallback);
+        }
     }
 
     public static MediChartApp get(Context context) {
@@ -87,10 +108,8 @@ public class MediChartApp extends Application {
     /** Programa envío y descarga automáticos; WorkManager espera a que haya red. */
     public void scheduleSync() {
         long userId = session.getUserId();
-        // Una sesión válida sin token es una sesión offline: los cambios se
-        // conservan en la cola y se envían en cuanto haya red; si el token
-        // caducó, el worker los marca como "requiere inicio de sesión".
-        if (userId <= 0L) {
+        // Offline no crea sesión server: sin JWT/refresh se conserva cola, no se sube.
+        if (userId <= 0L || !session.hasToken()) {
             return;
         }
         Constraints constraints = new Constraints.Builder()
@@ -120,6 +139,14 @@ public class MediChartApp extends Application {
                 "medichart-download-" + userId,
                 ExistingPeriodicWorkPolicy.KEEP,
                 periodic);
+    }
+
+    @Override
+    public void onTerminate() {
+        if (connectivityManager != null) {
+            connectivityManager.unregisterNetworkCallback(networkCallback);
+        }
+        super.onTerminate();
     }
 
     /** Ejecuta una tarea genérica fuera del hilo principal. */

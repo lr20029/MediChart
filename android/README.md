@@ -208,7 +208,9 @@ alcanzable desde la navegación.
 
 | Módulo | Paciente | Doctor | Enfermero | Laboratorio |
 |---|---|---|---|---|
-| Agenda y agendar citas | Sí (propias) | Sí (propias) | Sí (propias) | No (redirige a órdenes) |
+| Agenda y agendar citas | Sí (propias, sólo horarios publicados y disponibles) | Sí (propias; hora personalizada si está libre) | Sí (propias; hora personalizada si está libre) | No (redirige a órdenes) |
+| Cancelar/reagendar citas | Sí (propias y vigentes; reagenda sólo a horarios disponibles) | Sí (asignadas y vigentes) | Sí (asignadas y vigentes) | No |
+| Confirmar/finalizar citas | No (sólo ve el estado) | Sí, si es el profesional asignado (`PENDIENTE → CONFIRMADA → FINALIZADA`) | Sí, si es el profesional asignado (`PENDIENTE → CONFIRMADA → FINALIZADA`) | No |
 | Publicar horarios | No | Sí | No | No |
 | Ver historial | Sólo el propio | Busca pacientes | Busca pacientes | No |
 | Crear registros | No | Todos los tipos | Sólo `VISITA` | No |
@@ -232,9 +234,9 @@ app/src/main/java/sv/edu/ues/medichart/
 ├── ui/
 │   ├── auth/                      LoginActivity, RegisterActivity
 │   ├── patient/                   PatientDashboardActivity
-│   ├── doctor/                    DoctorDashboardActivity, ScheduleActivity
+│   ├── doctor/                    DoctorDashboardActivity, PatientDetailActivity, ScheduleActivity
 │   ├── nurse/                     NurseDashboardActivity
-│   ├── appointments/              AgendaActivity, AgendarCitaActivity
+│   ├── appointments/              AgendaActivity, AgendarCitaActivity, RescheduleActivity
 │   ├── history/                   HistorialMedicoActivity, MedicalRecordFormActivity
 │   ├── lab/                       LabDashboardActivity, LabOrdersActivity,
 │   │                              LabOrderDetailActivity, SelectLabActivity
@@ -274,9 +276,10 @@ después. Todas las pantallas con datos tienen el banner `sync_banner`; desde
 - **Caché de lectura:** citas, historial médico, horarios y órdenes de
   laboratorio se muestran aunque no haya red; al reconectar se reemplaza la copia
   del servidor sin borrar las filas pendientes (`id < 0`).
-- **Cola de escrituras:** altas de citas, visitas y horarios; cancelación de
-  citas; borrado de registros y horarios (tombstones); autorización de
-  laboratorio; carga de resultados y actualización de perfil.
+- **Cola de escrituras:** altas de citas, visitas y horarios; cancelación,
+  reagendamiento y cambios de estado de citas (`CONFIRMADA`/`FINALIZADA`);
+  borrado de registros y horarios (tombstones); autorización de laboratorio;
+  carga de resultados y actualización de perfil.
 - **Idempotencia:** cada operación lleva un `X-Idempotency-Key` (UUID). El
   backend guarda la clave para citas, registros y horarios, por lo que un reintento
   devuelve el recurso original en vez de crear un duplicado.

@@ -190,6 +190,13 @@
                         android:textColor="@color/on_surface"
                         android:textSize="14sp" />
                 </com.google.android.material.textfield.TextInputLayout>
+
+                <Space
+                    android:id="@+id/time_spacer"
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1" />
             </LinearLayout>
 
             <com.google.android.material.textfield.TextInputLayout

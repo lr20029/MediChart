@@ -17,6 +17,7 @@ import sv.edu.ues.medichart.R;
 import sv.edu.ues.medichart.data.local.entity.AppointmentCache;
 import sv.edu.ues.medichart.data.remote.AppRepository;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentStatusRequest;
 import sv.edu.ues.medichart.data.remote.dto.UserDto;
 import sv.edu.ues.medichart.ui.common.BaseAuthenticatedActivity;
 import sv.edu.ues.medichart.util.Formats;
@@ -33,6 +34,8 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
 
     private Role role;
     private boolean upcoming = true;
+    private boolean firstResume = true;
+    private volatile int loadGeneration;
     private LinearLayout appointmentContainer;
 
     @Override
@@ -61,6 +64,18 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
         loadUser(this::bindUser);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (firstResume) {
+            firstResume = false;
+            return;
+        }
+        if (hasSession() && role == Role.PACIENTE && user != null) {
+            loadAppointments();
+        }
+    }
+
     private void bindUser(UserDto current) {
         role = Role.from(current.role);
         if (role == Role.LABORATORIO) {
@@ -79,6 +94,11 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
     }
 
     private void loadAppointments() {
+        loadAppointments(true);
+    }
+
+    private void loadAppointments(boolean refreshOnline) {
+        final int generation = ++loadGeneration;
         if (user == null || role == null) {
             return;
         }
@@ -96,11 +116,15 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
         app.runAsync(() -> {
             List<AppointmentCache> cached =
                     app.getSyncRepository().readAppointments(patientId, staffId, from, to);
-            app.runOnMain(() -> render(toDtos(cached)));
+            app.runOnMain(() -> {
+                if (generation == loadGeneration && !isFinishing()) {
+                    render(toDtos(cached));
+                }
+            });
         });
 
         // 2) Refresco online cuando hay red.
-        if (!NetworkUtils.isOnline(this)) {
+        if (!refreshOnline || !NetworkUtils.isOnline(this)) {
             refreshSyncBanner();
             return;
         }
@@ -108,19 +132,31 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
                 new AppRepository.RepoCallback<List<AppointmentDto>>() {
                     @Override
                     public void onSuccess(List<AppointmentDto> data) {
+                        if (generation != loadGeneration) {
+                            return;
+                        }
                         List<AppointmentDto> fresh = data != null ? data : Collections.emptyList();
                         app.runAsync(() -> {
+                            if (generation != loadGeneration) {
+                                return;
+                            }
                             app.getSyncRepository().replaceAppointmentCache(
                                     fresh, patientId, staffId, from, to);
                             List<AppointmentCache> cached = app.getSyncRepository()
                                     .readAppointments(patientId, staffId, from, to);
-                            app.runOnMain(() -> render(toDtos(cached)));
+                            app.runOnMain(() -> {
+                                if (generation == loadGeneration && !isFinishing()) {
+                                    render(toDtos(cached));
+                                }
+                            });
                         });
                     }
 
                     @Override
                     public void onError(String message, int code) {
-                        handleApiError(message, code);
+                        if (generation == loadGeneration) {
+                            handleApiError(message, code);
+                        }
                     }
                 });
     }
@@ -167,7 +203,8 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
                     + " · " + Formats.shortDate(appointment.scheduledAt));
             if (role == Role.DOCTOR && appointment.patientId > 0L) {
                 title.setOnClickListener(v -> Router.openPatientDetail(
-                        AgendaActivity.this, appointment.patientId, value(appointment.patientName)));
+                        AgendaActivity.this, appointment.patientId,
+                        value(appointment.patientName), appointment.id));
             }
 
             StringBuilder detail = new StringBuilder(value(appointment.reason));
@@ -186,8 +223,28 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
             View actions = getLayoutInflater().inflate(R.layout.view_appointment_actions,
                     details, false);
             Statuses.apply((TextView) actions.findViewById(R.id.appt_status), appointment.status);
-            boolean active = upcoming
-                    && !"CANCELADA".equalsIgnoreCase(value(appointment.status));
+            boolean active = upcoming && (isStatus(appointment.status, "PENDIENTE")
+                    || isStatus(appointment.status, "CONFIRMADA"));
+            View confirm = actions.findViewById(R.id.btn_confirm_appointment);
+            View finish = actions.findViewById(R.id.btn_finish_appointment);
+            boolean assignedProfessional = (role == Role.DOCTOR || role == Role.ENFERMERO)
+                    && appointment.staffId == userId;
+            if (assignedProfessional && appointment.id > 0L) {
+                if (isStatus(appointment.status, "PENDIENTE")) {
+                    confirm.setVisibility(View.VISIBLE);
+                    confirm.setOnClickListener(v -> {
+                        v.setEnabled(false);
+                        changeStatus(appointment, "CONFIRMADA");
+                    });
+                } else if (isStatus(appointment.status, "CONFIRMADA")) {
+                    finish.setVisibility(View.VISIBLE);
+                    finish.setOnClickListener(v -> {
+                        v.setEnabled(false);
+                        changeStatus(appointment, "FINALIZADA");
+                    });
+                }
+            }
+
             View cancel = actions.findViewById(R.id.btn_cancel_appointment);
             View change = actions.findViewById(R.id.btn_reschedule_appointment);
             if (!active) {
@@ -202,6 +259,61 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
 
             appointmentContainer.addView(row);
         }
+    }
+
+    /** Guarda el nuevo estado localmente y deja el PUT en la cola de sincronización. */
+    private void changeStatus(final AppointmentDto appointment, final String newStatus) {
+        boolean assignedProfessional = role == Role.DOCTOR || role == Role.ENFERMERO;
+        if (!assignedProfessional || appointment.id <= 0L || appointment.staffId != userId
+                || !canChangeStatus(appointment.status, newStatus)) {
+            return;
+        }
+        // Invalida cualquier GET anterior que todavía pueda devolver el estado viejo.
+        loadGeneration++;
+        app.runAsync(() -> {
+            AppointmentCache row = app.getDatabase().appointmentDao().findById(appointment.id);
+            String currentStatus = row != null ? row.status : appointment.status;
+            if (!canChangeStatus(currentStatus, newStatus)) {
+                app.runOnMain(() -> loadAppointments(false));
+                return;
+            }
+            if (row == null) {
+                row = cacheOf(appointment);
+            }
+            row.status = newStatus;
+            row.cachedAt = System.currentTimeMillis();
+            app.getDatabase().appointmentDao().insert(row);
+            app.getSyncRepository().enqueueAppointmentStatus(userId, appointment.id,
+                    new AppointmentStatusRequest(newStatus));
+            app.scheduleSync();
+            app.runOnMain(() -> {
+                String label = "CONFIRMADA".equals(newStatus) ? "confirmada" : "finalizada";
+                UiUtils.toast(this, "Cita " + label + ". Se sincronizará automáticamente.");
+                refreshSyncBanner();
+                // No se solicita un GET inmediato que pueda sobrescribir el cambio optimista.
+                loadAppointments(false);
+            });
+        });
+    }
+
+    private boolean canChangeStatus(String currentStatus, String newStatus) {
+        return (isStatus(currentStatus, "PENDIENTE") && "CONFIRMADA".equals(newStatus))
+                || (isStatus(currentStatus, "CONFIRMADA") && "FINALIZADA".equals(newStatus));
+    }
+
+    private AppointmentCache cacheOf(AppointmentDto appointment) {
+        AppointmentCache row = new AppointmentCache();
+        row.id = appointment.id;
+        row.patientId = appointment.patientId;
+        row.staffId = appointment.staffId;
+        row.scheduledAt = appointment.scheduledAt;
+        row.patientName = appointment.patientName;
+        row.staffName = appointment.staffName;
+        row.specialty = appointment.specialty;
+        row.reason = appointment.reason;
+        row.place = appointment.place;
+        row.status = appointment.status;
+        return row;
     }
 
     /** Cancela también sin conexión: la operación queda en la cola de sincronización. */
@@ -237,7 +349,7 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
                 UiUtils.toast(this,
                         "Cita cancelada. Se sincronizará automáticamente.");
                 refreshSyncBanner();
-                loadAppointments();
+                loadAppointments(false);
             });
         });
     }
@@ -249,6 +361,10 @@ public class AgendaActivity extends BaseAuthenticatedActivity {
         empty.setTextSize(13f);
         empty.setPadding(0, UiUtils.dp(this, 12), 0, UiUtils.dp(this, 12));
         appointmentContainer.addView(empty);
+    }
+
+    private boolean isStatus(String actual, String expected) {
+        return expected.equalsIgnoreCase(value(actual).trim());
     }
 
     private String value(String text) {

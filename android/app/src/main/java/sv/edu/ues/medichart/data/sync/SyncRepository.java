@@ -27,6 +27,7 @@ import sv.edu.ues.medichart.data.remote.dto.ApiError;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentDto;
 import sv.edu.ues.medichart.data.remote.dto.AppointmentRescheduleRequest;
+import sv.edu.ues.medichart.data.remote.dto.AppointmentStatusRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabAuthorizeRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderCreateRequest;
 import sv.edu.ues.medichart.data.remote.dto.LabOrderDto;
@@ -47,6 +48,8 @@ import sv.edu.ues.medichart.util.SessionManager;
 public class SyncRepository {
 
     public enum SyncOutcome { OK, RETRY, NEEDS_AUTH }
+
+    private enum AppointmentUpdateType { CANCEL, RESCHEDULE, STATUS }
 
     private static final String NEEDS_AUTH_MESSAGE =
             "Inicia sesión nuevamente para sincronizar tus cambios pendientes.";
@@ -350,6 +353,14 @@ public class SyncRepository {
         return database.syncOperationDao().insert(op);
     }
 
+    public long enqueueAppointmentStatus(long userId, long appointmentId,
+                                         AppointmentStatusRequest request) {
+        SyncOperation op = newOperation(userId, SyncOperation.ENTITY_APPOINTMENT,
+                SyncOperation.ACTION_UPDATE_STATUS, appointmentId, 0L, request);
+        op.serverId = appointmentId;
+        return database.syncOperationDao().insert(op);
+    }
+
     /** Los bloques se marcan ocupados también en la caché para reflejarlos sin red. */
     public void markSlotOccupied(long doctorId, long at) {
         database.scheduleDao().setStatusAt(doctorId, at, "OCUPADO");
@@ -532,6 +543,8 @@ public class SyncRepository {
             action = "cancelación";
         } else if (SyncOperation.ACTION_RESCHEDULE.equals(op.action)) {
             action = "reagendamiento";
+        } else if (SyncOperation.ACTION_UPDATE_STATUS.equals(op.action)) {
+            action = "cambio de estado";
         } else if (SyncOperation.ACTION_AUTHORIZE.equals(op.action)) {
             action = "autorización";
         } else if (SyncOperation.ACTION_RESULT.equals(op.action)
@@ -559,8 +572,14 @@ public class SyncRepository {
 
     /** Debe llamarse siempre fuera del hilo principal. */
     public SyncOutcome syncPending(long userId) {
+        if (!session.hasToken()) {
+            return SyncOutcome.RETRY; // no enviar cola sin JWT/refresh válido
+        }
         SyncOperationDao dao = database.syncOperationDao();
         dao.resetInFlight(userId);
+        if (session.hasToken()) {
+            dao.reenqueueAfterLogin(userId); // p.ej. 401 previo + JWT/refresh restaurado
+        }
 
         List<SyncOperation> operations = dao.pending(userId);
         if (operations == null || operations.isEmpty()) {
@@ -615,18 +634,32 @@ public class SyncRepository {
         if (SyncOperation.ENTITY_APPOINTMENT.equals(op.entity)) {
             if (SyncOperation.ACTION_CANCEL.equals(op.action)) {
                 Response<AppointmentDto> response = api.cancelAppointment(targetId(op)).execute();
-                return handleAppointmentUpdate(op, response, dao, false);
+                return handleAppointmentUpdate(op, response, dao, AppointmentUpdateType.CANCEL);
             }
             if (SyncOperation.ACTION_RESCHEDULE.equals(op.action)) {
                 AppointmentRescheduleRequest request =
                         gson.fromJson(op.payloadJson, AppointmentRescheduleRequest.class);
                 Response<AppointmentDto> response =
                         api.rescheduleAppointment(targetId(op), request).execute();
-                return handleAppointmentUpdate(op, response, dao, true);
+                return handleAppointmentUpdate(op, response, dao,
+                        AppointmentUpdateType.RESCHEDULE);
             }
-            AppointmentCreateRequest request = gson.fromJson(op.payloadJson, AppointmentCreateRequest.class);
-            Response<AppointmentDto> response = api.createAppointment(request, key).execute();
-            return handleResponse(op, response, dao, false);
+            if (SyncOperation.ACTION_UPDATE_STATUS.equals(op.action)) {
+                AppointmentStatusRequest request =
+                        gson.fromJson(op.payloadJson, AppointmentStatusRequest.class);
+                Response<AppointmentDto> response =
+                        api.updateAppointmentStatus(targetId(op), request).execute();
+                return handleAppointmentUpdate(op, response, dao, AppointmentUpdateType.STATUS);
+            }
+            if (SyncOperation.ACTION_CREATE.equals(op.action)) {
+                AppointmentCreateRequest request =
+                        gson.fromJson(op.payloadJson, AppointmentCreateRequest.class);
+                Response<AppointmentDto> response = api.createAppointment(request, key).execute();
+                return handleResponse(op, response, dao, false);
+            }
+            dao.markFailure(op.id, SyncOperation.STATUS_REJECTED, op.attempts + 1,
+                    "Operación de cita no reconocida");
+            return true;
         }
 
         if (SyncOperation.ENTITY_MEDICAL_RECORD.equals(op.entity)) {
@@ -752,9 +785,9 @@ public class SyncRepository {
         return handleError(op, response, dao);
     }
 
-    /** Aplica cancelaciones y reagendamientos al id real, sin tocar el id local. */
+    /** Aplica cambios al id real; confirmar/finalizar nunca libera el horario. */
     private boolean handleAppointmentUpdate(SyncOperation op, Response<AppointmentDto> response,
-                                            SyncOperationDao dao, boolean reschedule)
+                                            SyncOperationDao dao, AppointmentUpdateType updateType)
             throws IOException {
         if (response.isSuccessful()) {
             AppointmentDto dto = response.body();
@@ -769,7 +802,7 @@ public class SyncRepository {
             }
             if (row != null) {
                 row.status = dto.status;
-                if (reschedule) {
+                if (updateType == AppointmentUpdateType.RESCHEDULE) {
                     long oldAt = row.scheduledAt;
                     row.scheduledAt = dto.scheduledAt;
                     row.reason = dto.reason;
@@ -777,12 +810,12 @@ public class SyncRepository {
                         markSlotOccupied(row.staffId, dto.scheduledAt);
                         releaseSlotIfFree(row.staffId, oldAt);
                     }
-                } else {
+                } else if (updateType == AppointmentUpdateType.CANCEL) {
                     releaseSlotIfFree(row.staffId, row.scheduledAt);
                 }
                 row.cachedAt = System.currentTimeMillis();
                 database.appointmentDao().insert(row);
-            } else if (reschedule) {
+            } else if (updateType != AppointmentUpdateType.CANCEL) {
                 database.appointmentDao().insert(toCache(dto));
             }
             dao.markSynced(op.id, dto.id);

@@ -59,7 +59,7 @@ public class DoctorDashboardActivity extends BaseAuthenticatedActivity {
         addQuickAction(actions, R.drawable.ic_history, "Historial",
                 () -> Router.openHistorial(this, R.id.nav_patients));
         addQuickAction(actions, R.drawable.ic_clipboard, "Consulta",
-                () -> Router.openHistorial(this, R.id.nav_patients));
+                () -> Router.openHistorial(this, R.id.nav_patients, true, true));
         addQuickAction(actions, R.drawable.ic_science, "Solicitar examen",
                 () -> Router.openCreateLabOrder(this));
     }
@@ -140,7 +140,7 @@ public class DoctorDashboardActivity extends BaseAuthenticatedActivity {
             ((TextView) row.findViewById(R.id.slot_reason)).setText(slot.reason);
             Statuses.apply(row.findViewById(R.id.slot_status), slot.status);
             row.setOnClickListener(v -> Router.openPatientDetail(
-                    this, slot.patientId, slot.patientName));
+                    this, slot.patientId, slot.patientName, slot.id));
             agendaContainer.addView(row);
         }
     }

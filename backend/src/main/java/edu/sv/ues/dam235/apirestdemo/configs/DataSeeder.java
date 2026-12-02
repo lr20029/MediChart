@@ -21,9 +21,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 
-/** Seeds demo data only once: when the users table is empty. */
+/** Seeds the legacy dataset on an empty database, then adds idempotent clinical fixtures. */
 @Component
 public class DataSeeder implements ApplicationRunner {
 
@@ -59,16 +60,22 @@ public class DataSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        if (userRepository.count() > 0) {
-            return; // Never overwrite an existing database.
+        if (userRepository.count() == 0) {
+            String encodedPassword = passwordEncoder.encode("123456");
+            Map<String, User> users = seedUsers(encodedPassword);
+            seedAppointments(users);
+            seedLabOrders(users);
+            seedMedicalRecords(users);
+            seedSchedules(users);
         }
 
-        String encodedPassword = passwordEncoder.encode("123456");
-        Map<String, User> users = seedUsers(encodedPassword);
-        seedAppointments(users);
-        seedLabOrders(users);
-        seedMedicalRecords(users);
-        seedSchedules(users);
+        // Existing databases keep every row; only the legacy status label is migrated
+        // so every appointment fits the supported PENDIENTE/CONFIRMADA/FINALIZADA/CANCELADA flow.
+        appointmentRepository.updateStatus("COMPLETADA", "FINALIZADA");
+        appointmentRepository.updateStatus("NO_ASISTIO", "CANCELADA");
+
+        // Existing databases keep every row; this complement only inserts missing demo keys.
+        seedClinicalWorkflow();
     }
 
     private Map<String, User> seedUsers(String encodedPassword) {
@@ -167,11 +174,11 @@ public class DataSeeder implements ApplicationRunner {
         appointments.add(appointment(users, "ana@medichart.com", DOCTOR2, now - 2 * DAY,
                 "Control cardiologico", "Consultorio 5", "FINALIZADA"));
         appointments.add(appointment(users, "juan@medichart.com", DOCTOR, now - DAY,
-                "Consulta de control", "Consultorio 2", "COMPLETADA"));
+                "Consulta de control", "Consultorio 2", "FINALIZADA"));
         appointments.add(appointment(users, PATIENT, NURSE, now - 3 * DAY,
                 "Curacion", "Enfermeria", "CANCELADA"));
         appointments.add(appointment(users, "maria@medichart.com", DOCTOR3, now - 5 * DAY,
-                "Control pediatrico", "Consultorio 7", "NO_ASISTIO"));
+                "Control pediatrico", "Consultorio 7", "CANCELADA"));
 
         appointmentRepository.saveAll(appointments);
     }
@@ -329,15 +336,124 @@ public class DataSeeder implements ApplicationRunner {
         };
 
         List<ScheduleSlot> slots = new ArrayList<>();
-        for (long[] window : windows) {
+        for (int i = 0; i < windows.length; i++) {
+            long[] window = windows[i];
             ScheduleSlot slot = new ScheduleSlot();
             slot.setDoctorId(users.get(DOCTOR).getId());
             slot.setStartAt(window[0]);
             slot.setEndAt(window[1]);
-            slot.setStatus("DISPONIBLE");
+            // Las citas iniciales de las 09:00 y 11:00 ya ocupan esos bloques.
+            slot.setStatus(i < 2 ? "OCUPADO" : "DISPONIBLE");
             slots.add(slot);
         }
         scheduleSlotRepository.saveAll(slots);
+    }
+
+    /**
+     * Complementary fixtures for databases that already ran the legacy seed. Stable
+     * clientOpId values make every insert safe to retry without changing existing rows.
+     */
+    private void seedClinicalWorkflow() {
+        Optional<User> patient = userRepository.findByEmail(PATIENT)
+                .filter(user -> "PACIENTE".equals(user.getRole()));
+        Optional<User> doctor = userRepository.findByEmail(DOCTOR)
+                .filter(user -> "DOCTOR".equals(user.getRole()));
+        if (patient.isEmpty() || doctor.isEmpty()) {
+            return;
+        }
+
+        long todayStart = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        long tomorrowStart = todayStart + DAY;
+        long finalizedAt = todayStart - 7 * DAY + 10 * HOUR;
+        long pendingAt = tomorrowStart + 9 * HOUR;
+        long confirmedAt = tomorrowStart + 11 * HOUR;
+
+        Appointment finalized = seedClinicalAppointment(
+                "seed:clinical:v1:appointment:finalized", patient.get(), doctor.get(), finalizedAt,
+                "Consulta de seguimiento clinico", "Consultorio 2", "FINALIZADA");
+        seedClinicalAppointment(
+                "seed:clinical:v1:appointment:pending", patient.get(), doctor.get(), pendingAt,
+                "Control general programado", "Consultorio 2", "PENDIENTE");
+        seedClinicalAppointment(
+                "seed:clinical:v1:appointment:confirmed", patient.get(), doctor.get(), confirmedAt,
+                "Consulta de seguimiento confirmada", "Consultorio 2", "CONFIRMADA");
+
+        seedClinicalSlot("seed:clinical:v1:slot:pending", doctor.get(), pendingAt,
+                pendingAt + HOUR, "OCUPADO");
+        seedClinicalSlot("seed:clinical:v1:slot:confirmed", doctor.get(), confirmedAt,
+                confirmedAt + HOUR, "OCUPADO");
+        seedClinicalSlot("seed:clinical:v1:slot:available", doctor.get(), tomorrowStart + 15 * HOUR,
+                tomorrowStart + 16 * HOUR, "DISPONIBLE");
+
+        // A complete clinical flow: all entries belong to the real finalized appointment.
+        seedClinicalRecord("seed:clinical:v1:record:visit", finalized, "VISITA",
+                "Visita de seguimiento", finalizedAt + 10 * 60 * 1000, record -> {
+                    record.setDescription("Paciente acude a control y refiere evolucion favorable.");
+                    record.setBloodPressure("120/80");
+                    record.setTemperature("36.6");
+                    record.setHeartRate("72");
+                    record.setSymptoms("Sin sintomas actuales");
+                    record.setNotes("Continuar con las indicaciones de control.");
+                });
+        seedClinicalRecord("seed:clinical:v1:record:diagnosis", finalized, "DIAGNOSTICO",
+                "Diagnostico de seguimiento", finalizedAt + 20 * 60 * 1000, record -> {
+                    record.setDescription("Evaluacion clinica posterior a la visita de seguimiento.");
+                    record.setDiagnosis("Hipertension arterial esencial controlada.");
+                    record.setNotes("Mantener controles periodicos de presion arterial.");
+                });
+        seedClinicalRecord("seed:clinical:v1:record:prescription", finalized, "RECETA",
+                "Receta de mantenimiento", finalizedAt + 30 * 60 * 1000, record -> {
+                    record.setDescription("Tratamiento indicado durante la consulta finalizada.");
+                    record.setPrescription("Losartan 50 mg, una tableta cada manana por 30 dias.");
+                    record.setNotes("No suspender el tratamiento sin consulta previa.");
+                });
+    }
+
+    private Appointment seedClinicalAppointment(String key, User patient, User doctor, long scheduledAt,
+                                                String reason, String place, String status) {
+        Optional<Appointment> existing = appointmentRepository.findByClientOpId(key);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        Appointment appointment = new Appointment();
+        appointment.setPatientId(patient.getId());
+        appointment.setStaffId(doctor.getId());
+        appointment.setScheduledAt(scheduledAt);
+        appointment.setReason(reason);
+        appointment.setPlace(place);
+        appointment.setStatus(status);
+        appointment.setClientOpId(key);
+        return appointmentRepository.save(appointment);
+    }
+
+    private void seedClinicalSlot(String key, User doctor, long startAt, long endAt, String status) {
+        if (scheduleSlotRepository.findByClientOpId(key).isPresent()) {
+            return;
+        }
+        ScheduleSlot slot = new ScheduleSlot();
+        slot.setDoctorId(doctor.getId());
+        slot.setStartAt(startAt);
+        slot.setEndAt(endAt);
+        slot.setStatus(status);
+        slot.setClientOpId(key);
+        scheduleSlotRepository.save(slot);
+    }
+
+    private void seedClinicalRecord(String key, Appointment appointment, String type, String title,
+                                    long createdAt, Consumer<MedicalRecord> fill) {
+        if (medicalRecordRepository.findByClientOpId(key).isPresent()) {
+            return;
+        }
+        MedicalRecord record = new MedicalRecord();
+        record.setPatientId(appointment.getPatientId());
+        record.setCreatedById(appointment.getStaffId());
+        record.setAppointmentId(appointment.getId());
+        record.setType(type);
+        record.setTitle(title);
+        record.setCreatedAt(createdAt);
+        record.setClientOpId(key);
+        fill.accept(record);
+        medicalRecordRepository.save(record);
     }
 
 }

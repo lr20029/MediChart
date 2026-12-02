@@ -58,7 +58,7 @@ Esto crea:
 - Usuario `dam235` con contraseña `D@m235U35._`
 - Permisos para `localhost` y `%`
 
-Las cinco tablas las crea/actualiza Hibernate con `spring.jpa.hibernate.ddl-auto=update`. **No insertes hashes de contraseña a mano**: el componente `DataSeeder` crea los datos demo al primer arranque solo si la tabla de usuarios está vacía.
+Las cinco tablas las crea/actualiza Hibernate con `spring.jpa.hibernate.ddl-auto=update`. **No insertes hashes de contraseña a mano**: el componente `DataSeeder` crea el dataset inicial si la tabla de usuarios está vacía y añade después un complemento clínico idempotente que no borra ni sobrescribe datos existentes. Al arrancar también normaliza estados históricos de citas (`COMPLETADA → FINALIZADA`, `NO_ASISTIO → CANCELADA`) conservando los ids y sus registros clínicos.
 
 Si prefieres otro usuario o contraseña, puedes usar variables de entorno en lugar de editar `application.properties`:
 
@@ -98,7 +98,7 @@ Get-NetTCPConnection -LocalPort 3306,8085 -State Listen
 
 Debe mostrar ambos puertos escuchando.
 
-Al primer arranque se siembran 13 usuarios, 10 citas, 27 órdenes de laboratorio, 10 registros médicos y 6 horarios. Si la base ya tenía usuarios, el seeder no hace nada.
+En una base nueva se siembran 13 usuarios, 13 citas, 27 órdenes de laboratorio, 13 registros médicos y 9 horarios. En una base existente solo se agregan los complementos clínicos que falten, identificados por claves estables; no se reinicia ni se sobrescribe información.
 
 ### 1.4 Cuentas demo
 
@@ -149,8 +149,10 @@ milisegundos epoch (`long`).
 | `GET` | `/appointments/agenda` | `staffId`, `from`, `to` | Agenda por personal | Autenticado |
 | `GET` | `/appointments/next` | `patientId`, `from` | Próxima cita; 204 si no hay | Autenticado |
 | `GET` | `/appointments/counts` | `staffId`, `from`, `to`, `patientId` | Contadores de citas | Autenticado |
-| `POST` | `/appointments` | `AppointmentCreateDTO` | Crea cita; 201 | Autenticado; 400 / 409 |
-| `POST` | `/appointments/{id}/cancel` | — | Cancela cita | Autenticado |
+| `POST` | `/appointments` | `AppointmentCreateDTO` | Crea cita en `PENDIENTE`; pacientes solo en horarios ofertados y disponibles | Autenticado; 400 / 403 / 409 |
+| `PUT` | `/appointments/{id}/status` | `{ "status": "CONFIRMADA" }` o `FINALIZADA` | Cambia `PENDIENTE → CONFIRMADA → FINALIZADA` | Solo el profesional asignado (doctor o enfermero); 400 / 403 / 404 / 409 |
+| `POST` | `/appointments/{id}/cancel` | — | Cancela una cita vigente | Paciente o personal relacionado |
+| `PUT` | `/appointments/{id}/reschedule` | `AppointmentRescheduleDTO` | Reagenda; pacientes solo a horarios ofertados y disponibles | Autenticado; 400 / 403 / 404 / 409 |
 | `GET` | `/schedules` | `doctorId` opcional | Lista horarios | Solo `DOCTOR` |
 | `POST` | `/schedules` | `ScheduleCreateDTO`, header opcional `X-Idempotency-Key` | Crea horario; 201; reintentos devuelven el original | Solo `DOCTOR`; 400 / 409 |
 | `DELETE` | `/schedules/{id}` | Header opcional `If-Match` | Elimina horario; 204; 409 si la versión cambió | Solo `DOCTOR` |
@@ -169,11 +171,11 @@ Cuerpos principales:
 - `ProfileUpdateDTO`: `{ fullName, email, phone, birthDate, address, services }`
 - `AppointmentCreateDTO`: `{ patientId, staffId, scheduledAt, reason, place, status }`
 - `ScheduleCreateDTO`: `{ doctorId, startAt, endAt }`
-- `MedicalRecordCreateDTO`: `{ patientId, type, title, description, bloodPressure, temperature, heartRate, symptoms, notes, diagnosis, prescription }`
+- `MedicalRecordCreateDTO`: `{ patientId, appointmentId, type, title, description, bloodPressure, temperature, heartRate, symptoms, notes, diagnosis, prescription }`
 - `AuthorizeLabOrderDTO`: `{ labName, authorized }`
 - `LabResultDTO`: `{ status, note }`
 
-Valores habituales: tipos de registro `VISITA`, `DIAGNOSTICO`, `RECETA`, `VACUNA`, `ANTECEDENTE`; estados de laboratorio `EN_PROCESO`, `LISTO`, `DISPONIBLE`. Las respuestas de error usan JSON con `{"message":"..."}` y HTTP 400/403/409 según el caso.
+Valores habituales: tipos de registro `VISITA`, `DIAGNOSTICO`, `RECETA`, `VACUNA`, `ANTECEDENTE`; estados de laboratorio `EN_PROCESO`, `LISTO`, `DISPONIBLE`. El flujo de citas es `PENDIENTE → CONFIRMADA → FINALIZADA`, con `CANCELADA` para cancelaciones; el paciente ve el estado, pero solo el profesional asignado (doctor o enfermero) puede confirmar o finalizar. Las respuestas de error usan JSON con `{"message":"..."}` y HTTP 400/403/409 según el caso.
 
 `POST /appointments`, `POST /medical-records` y `POST /schedules` aceptan el
 header opcional `X-Idempotency-Key` (máximo 64 caracteres). Es la base de la
@@ -253,7 +255,8 @@ horarios y laboratorio:
 - Las cuatro entidades se leen primero de `medichart.db` y se refrescan desde la
   API cuando hay conexión.
 - Se encolan altas de citas, visitas y horarios; borrados con tombstone;
-  cancelaciones; autorización de laboratorio; resultados y cambios de perfil.
+  cancelaciones, reagendamientos y cambios de estado de citas; autorización de
+  laboratorio; resultados y cambios de perfil.
 - Cada envío incluye `X-Idempotency-Key`, así que un reintento nunca duplica la
   cita, el registro ni el horario.
 - Si el access token vence, la app renueva automáticamente el par de tokens con
@@ -279,7 +282,7 @@ Detalles y alcance completo en `android/README.md`, sección 7.
 | El emulador no aparece en `adb devices` | Activa WHPX/Hyper-V o instala AEHD. |
 | La app no carga datos | Revisa `API_BASE_URL` y que el backend escuche en la IP correcta. |
 | No veo las cuentas demo en el login | Escríbelas manualmente; los botones de demo fueron eliminados. |
-| El backend arranca pero no hay datos | El seeder solo corre con la tabla de usuarios vacía; usa una BD nueva o reinicia con una limpia. |
+| El backend arranca pero no hay datos | Los usuarios iniciales solo se crean con la tabla de usuarios vacía. El complemento clínico requiere las cuentas demo principales y conserva todos los datos existentes. |
 
 ---
 

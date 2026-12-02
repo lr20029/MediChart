@@ -102,7 +102,7 @@ public class SyncStatusActivity extends BaseAuthenticatedActivity {
                             ? "Iniciar sesión" : "Reintentar");
             retry.setOnClickListener(v -> {
                 if (SyncOperation.STATUS_NEEDS_AUTH.equals(op.status)) {
-                    Router.openLogin(this);
+                    Router.openLogin(this, true);
                     return;
                 }
                 if (conflict) {
@@ -123,15 +123,23 @@ public class SyncStatusActivity extends BaseAuthenticatedActivity {
                     });
                     return;
                 }
-                app.getSyncRepository().retryOperation(op.id, userId);
-                app.scheduleSync();
-                UiUtils.toast(this, "Operación programada para reintentar");
-                loadOperations();
+                app.runAsync(() -> {
+                    app.getSyncRepository().retryOperation(op.id, userId);
+                    app.runOnMain(() -> {
+                        app.scheduleSync();
+                        UiUtils.toast(this, "Operación programada para reintentar");
+                        loadOperations();
+                    });
+                });
             });
             row.findViewById(R.id.btn_sync_discard).setOnClickListener(v -> {
-                app.getSyncRepository().discardOperation(op.id, userId);
-                UiUtils.toast(this, "Operación descartada");
-                loadOperations();
+                app.runAsync(() -> {
+                    app.getSyncRepository().discardOperation(op.id, userId);
+                    app.runOnMain(() -> {
+                        UiUtils.toast(this, "Operación descartada");
+                        loadOperations();
+                    });
+                });
             });
             operationsContainer.addView(row);
         }

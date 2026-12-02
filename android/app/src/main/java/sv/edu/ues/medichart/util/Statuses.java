@@ -93,6 +93,7 @@ public final class Statuses {
                 return "success";
             case "PENDIENTE":
                 return "warning";
+            case "FINALIZADA":
             case "EN_PROCESO":
             case "MUESTRA_RECIBIDA":
                 return "info";

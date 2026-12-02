@@ -5,8 +5,7 @@
 @context = /api/v1/medichart
 @base = {{host}}{{context}}
 @nowMs = {{$timestamp}}000
-@futureStart = 1795564800000
-@futureEnd = 1795568400000
+# futureStart/futureEnd are generated dynamically after the doctor login.
 
 ### ==============================================
 ### Login - doctor (token + id stored globally)
@@ -23,6 +22,9 @@ Content-Type: application/json
 > {%
     client.global.set("doctorToken", response.body.token);
     client.global.set("doctorId", response.body.user.id);
+    const futureStart = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    client.global.set("futureStart", futureStart);
+    client.global.set("futureEnd", futureStart + 60 * 60 * 1000);
 %}
 
 ### ==============================================
@@ -195,7 +197,25 @@ GET {{base}}/appointments/counts?staffId={{doctorId}}&from=0&to=4102444800000&pa
 Authorization: Bearer {{doctorToken}}
 
 ### ==============================================
-### Create appointment
+### Doctor creates the available slot used by the next appointment
+### ==============================================
+# @name createSchedule
+POST {{base}}/schedules
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "doctorId": {{doctorId}},
+  "startAt": {{futureStart}},
+  "endAt": {{futureEnd}}
+}
+
+> {%
+    client.global.set("scheduleId", response.body.id);
+%}
+
+### ==============================================
+### Create appointment at the published slot start
 ### ==============================================
 # @name createAppointment
 POST {{base}}/appointments
@@ -205,7 +225,7 @@ Content-Type: application/json
 {
   "patientId": {{patientId}},
   "staffId": {{doctorId}},
-  "scheduledAt": {{nowMs}},
+  "scheduledAt": {{futureStart}},
   "reason": "Consulta de prueba",
   "place": "Consultorio 2",
   "status": "PENDIENTE"
@@ -225,7 +245,7 @@ Content-Type: application/json
 {
   "patientId": {{patientId}},
   "staffId": {{doctorId}},
-  "scheduledAt": {{nowMs}},
+  "scheduledAt": {{futureStart}},
   "reason": "Cita duplicada",
   "place": "Consultorio 2",
   "status": "PENDIENTE"
@@ -247,7 +267,29 @@ Content-Type: application/json
 }
 
 ### ==============================================
-### Cancel appointment
+### Doctor confirms the pending appointment
+### ==============================================
+PUT {{base}}/appointments/{{appointmentId}}/status
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "status": "CONFIRMADA"
+}
+
+### ==============================================
+### Doctor finalizes the confirmed appointment
+### ==============================================
+PUT {{base}}/appointments/{{appointmentId}}/status
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "status": "FINALIZADA"
+}
+
+### ==============================================
+### Cancel a finalized appointment (expect 409)
 ### ==============================================
 POST {{base}}/appointments/{{appointmentId}}/cancel
 Authorization: Bearer {{patientToken}}
@@ -265,7 +307,45 @@ GET {{base}}/medical-records?patientId={{patientId}}&type=DIAGNOSTICO
 Authorization: Bearer {{doctorToken}}
 
 ### ==============================================
-### Doctor creates a record
+### Patient requests another id (response is still restricted to own history)
+### ==============================================
+GET {{base}}/medical-records?patientId=999999
+Authorization: Bearer {{patientToken}}
+
+### ==============================================
+### Doctor creates a diagnosis linked to the appointment
+### ==============================================
+POST {{base}}/medical-records
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "patientId": {{patientId}},
+  "appointmentId": {{appointmentId}},
+  "type": "DIAGNOSTICO",
+  "title": "Diagnóstico de prueba",
+  "description": "Evaluación clínica de seguimiento",
+  "diagnosis": "Diagnóstico clínico documentado"
+}
+
+### ==============================================
+### Doctor creates a prescription linked to the appointment
+### ==============================================
+POST {{base}}/medical-records
+Authorization: Bearer {{doctorToken}}
+Content-Type: application/json
+
+{
+  "patientId": {{patientId}},
+  "appointmentId": {{appointmentId}},
+  "type": "RECETA",
+  "title": "Receta de prueba",
+  "description": "Indicaciones de tratamiento",
+  "prescription": "Medicamento, dosis, frecuencia y duración"
+}
+
+### ==============================================
+### Doctor creates a visit record
 ### ==============================================
 # @name createMedicalRecord
 POST {{base}}/medical-records
@@ -274,6 +354,7 @@ Content-Type: application/json
 
 {
   "patientId": {{patientId}},
+  "appointmentId": {{appointmentId}},
   "type": "VISITA",
   "title": "Control de prueba",
   "description": "Paciente acude a control general.",
@@ -332,24 +413,6 @@ Authorization: Bearer {{doctorToken}}
 ### ==============================================
 GET {{base}}/schedules?doctorId={{doctorId}}
 Authorization: Bearer {{doctorToken}}
-
-### ==============================================
-### Doctor creates an availability slot
-### ==============================================
-# @name createSchedule
-POST {{base}}/schedules
-Authorization: Bearer {{doctorToken}}
-Content-Type: application/json
-
-{
-  "doctorId": {{doctorId}},
-  "startAt": {{futureStart}},
-  "endAt": {{futureEnd}}
-}
-
-> {%
-    client.global.set("scheduleId", response.body.id);
-%}
 
 ### ==============================================
 ### Invalid slot (expect 400: endAt must be greater than startAt)
